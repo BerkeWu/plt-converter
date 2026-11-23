@@ -86,6 +86,7 @@ protected:
 private:
     QRectF sceneRect() const;
     QRectF gridRect() const;
+    QPointF contentOrigin() const;   // where the drawing's local (0,0) sits in world/grid-local mm (see .cpp)
     int cellAt(const QPointF& worldMm) const;                            // -1, or r*10000+c
     int clickableCellAt(const QPointF& worldMm, bool& blankIt) const;    // -1 if nothing to toggle there
     QPointF toWorld(const QPointF& screen) const { return (screen - origin_) / scale_; }

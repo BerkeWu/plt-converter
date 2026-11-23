@@ -97,11 +97,29 @@ QRectF CanvasWidget::gridRect() const {
 
 QRectF CanvasWidget::sceneRect() const {
     QRectF r;
-    if (view_) r = QRectF(mode_ == Layout ? off_ : QPointF(0, 0), QSizeF(view_->w, view_->h));
+    if (view_) r = QRectF(contentOrigin(), QSizeF(view_->w, view_->h));
     if (mode_ == Layout && grid_.valid) r = r.united(gridRect());
     if (r.width() < 1) r.setWidth(1);
     if (r.height() < 1) r.setHeight(1);
     return r;
+}
+
+// Where the drawing's own local (0,0) sits in "world"/grid-local mm - the same coordinate space the page-grid
+// frames are drawn in (gridRect(), cellAt(), testCellCenter()). In Import mode, or before a grid exists, that's
+// simply the raw drawing offset off_. In Layout mode once the grid is known, it must ALSO add the margin strip:
+// buildPlan() (core/layout.cpp) places column c's FRAME at grid-space [c*Wp, (c+1)*Wp] with no strip offset of
+// its own, then shifts the printed page-local coordinates by +margin (= +strip) to make room for the strip
+// printed around every frame - so a drawing offset of off_ mm lands `strip` mm further along the grid than
+// off_ alone would suggest. Every place that lines up drawn content with the grid (the main paint translate,
+// the outer-safe clip, the drawing's dotted outline, the ghost/suggested-position outline, the cursor-position
+// readout) must go through this, or the preview's grid stops matching what actually prints: a sliver of
+// content up to `strip` mm wide that buildPlan safely keeps inside the frame would be drawn as if it sat
+// outside the frame instead (and, if also clipped on that wrong assumption, would be erased even though it
+// prints fine).
+QPointF CanvasWidget::contentOrigin() const {
+    QPointF o = mode_ == Layout ? off_ : QPointF(0, 0);
+    if (mode_ == Layout && grid_.valid) o += QPointF(grid_.strip, grid_.strip);
+    return o;
 }
 
 void CanvasWidget::refit() {
@@ -214,7 +232,7 @@ void CanvasWidget::paintEvent(QPaintEvent*) {
     // ---- drawing ----
     {
         p.save();
-        const QPointF o = mode_ == Layout ? off_ : QPointF(0, 0);
+        const QPointF o = contentOrigin();
         p.translate(origin_ + o * scale_);
         p.scale(scale_, scale_);
         // Layout mode, multi-page: the pattern's outer edge (the sides with no neighbouring page to splice with)
@@ -250,7 +268,11 @@ void CanvasWidget::paintEvent(QPaintEvent*) {
         if (mode_ == Layout && ghostOn_) {
             p.setPen(QPen(QColor("#E58A00"), 2, Qt::DashLine));
             p.setBrush(Qt::NoBrush);
-            p.drawRect(QRectF(toScreen(ghost_), QSizeF(view_->w * scale_, view_->h * scale_)));
+            // ghost_ is a suggested offX/offY (same raw space as off_), so it needs the same grid-alignment
+            // correction contentOrigin() applies to off_ - see contentOrigin()'s comment.
+            QPointF go = ghost_;
+            if (grid_.valid) go += QPointF(grid_.strip, grid_.strip);
+            p.drawRect(QRectF(toScreen(go), QSizeF(view_->w * scale_, view_->h * scale_)));
         }
         // drawing outline in layout mode
         if (mode_ == Layout) {
@@ -363,7 +385,7 @@ void CanvasWidget::mousePressEvent(QMouseEvent* e) {
 
 void CanvasWidget::mouseMoveEvent(QMouseEvent* e) {
     if (view_) {
-        const QPointF w = toWorld(e->position()) - (mode_ == Layout ? off_ : QPointF(0, 0));
+        const QPointF w = toWorld(e->position()) - contentOrigin();
         emit cursorMm(w, w.x() >= 0 && w.y() >= 0 && w.x() <= view_->w && w.y() <= view_->h);
     }
     if (drag_ == Pan) {
