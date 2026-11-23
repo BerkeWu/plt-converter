@@ -369,7 +369,7 @@ private:
     ToggleSwitch* fileTagSw_ = nullptr;
     QWidget* fileTagRow_ = nullptr;
     QDoubleSpinBox *marginSpin_ = nullptr, *lineWidthSpin_ = nullptr, *calibSpin_ = nullptr, *xSpin_ = nullptr, *ySpin_ = nullptr;
-    ToggleSwitch *singleSw_ = nullptr, *pageNoSw_ = nullptr, *calibSw_ = nullptr, *overviewSw_ = nullptr, *alignSw_ = nullptr, *blankSw_ = nullptr, *safeMarginSw_ = nullptr;
+    ToggleSwitch *singleSw_ = nullptr, *pageNoSw_ = nullptr, *calibSw_ = nullptr, *overviewSw_ = nullptr, *alignSw_ = nullptr, *blankSw_ = nullptr;
     QLabel* colorNote_ = nullptr;
     QList<Swatch*> swatches_;  // 0 = 原色, 1..5 preset, 6 = custom
     QList<Swatch*> alignSwatches_;  // 0..4 preset (0 = blue), 5 = custom

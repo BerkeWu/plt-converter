@@ -29,11 +29,14 @@ struct Params {
     bool alignMarks = true;  // registration frame: 4 dashed lines edge to edge + one "+" per frame corner
     bool overview = false;   // 「添加拼接效果图」: scaled overview page placed first, no page number
     bool skipEmpty = true;   // do not output pages without any line
-    bool safeOuterMargin = false;  // keep the margin strip on the grid's OUTER sides (no neighbouring page to splice
+    bool safeOuterMargin = true;   // keep the margin strip on the grid's OUTER sides (no neighbouring page to splice
                                     // with) as pure buffer, never relied on for unique content - protects against a
                                     // printer's own non-printable edge silently losing content there, at the cost of
-                                    // sometimes needing one more page/row than the default. Off by default: the normal
-                                    // "print real content in every margin strip" behaviour (interior AND outer) is unchanged.
+                                    // sometimes needing one more page/row. Round 27: this is now forced true from the
+                                    // Qt layer (qt/State.h::toParams) with no user-facing switch - interior/splicing
+                                    // sides are unaffected either way. Kept as a Params field (rather than hardcoding
+                                    // inside the engine itself) so tests can still construct the `false` side of an
+                                    // on/off comparison.
     double lineWidth = 0.25;
     double alignR = 0.145, alignG = 0.388, alignB = 0.922;  // alignment marks: blue (#2563EB) by default
     bool useOriginalColors = false;  // use the colours the PLT assigns to pens (PC); pens without a colour use lineR/G/B

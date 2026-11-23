@@ -350,7 +350,8 @@ ShiftHint shiftHint(const plt::Document& doc, const Params& p, double maxShift) 
     const double w = doc.bounds.w(), h = doc.bounds.h();
     const TileGeom g = tileGeometry(p, w, h);
     if (!g.ok) return r;
-    auto cnt = [&](double off, double ext, double frame) { return std::max(1, static_cast<int>(std::ceil((off + ext - 2 * g.strip) / frame - 1e-9))); };
+    const double outerAllowance = p.safeOuterMargin ? 0.0 : 2 * g.strip;   // same allowance tileGeometry() uses, so this estimate agrees with the real page count
+    auto cnt = [&](double off, double ext, double frame) { return std::max(1, static_cast<int>(std::ceil((off + ext - outerAllowance) / frame - 1e-9))); };
     auto pages = [&](double ox, double oy) { return cnt(ox, w, g.fw) * cnt(oy, h, g.fh); };
     const int from = pages(p.offX, p.offY);
     int best = from, bestCost = 1 << 30;

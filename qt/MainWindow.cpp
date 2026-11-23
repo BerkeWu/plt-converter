@@ -553,8 +553,7 @@ QWidget* MainWindow::buildLayoutPanel() {
     connect(calibSpin_, &QDoubleSpinBox::valueChanged, this, [this](double v) { edit([v](State& s) { s.calibCm = v; }, "calib"); });
     addSwitch(tr("添加拼接效果图（PDF 最后一页）"), overviewSw_, [](State& s, bool v) { s.overview = v; });
     addSwitch(tr("输出空白页"), blankSw_, [](State& s, bool v) { s.keepBlank = v; });
-    addSwitch(tr("最外侧边距保证可打印（可能增加页数）"), safeMarginSw_, [](State& s, bool v) { s.safeOuterMargin = v; });
-    l->addWidget(noteLabel(tr("开启后，纸样最外圈（不与其他页拼接的一侧）不再依赖蓝线外的安全区，打印机自身的不可打印边距也不会丢内容；默认关闭。")));
+    l->addWidget(noteLabel(tr("纸样最外圈（不与其他页拼接的一侧）始终不依赖蓝线外的安全区，打印机自身的不可打印边距不会丢内容；分页数会相应保证这一点，没有关闭入口。")));
 
     marginSlider_ = new NoWheelSlider(Qt::Horizontal);
     marginSlider_->setRange(0, 30);
@@ -1072,7 +1071,6 @@ void MainWindow::syncUi() {
     setSw(calibSw_, s_.calibBox);
     setSw(overviewSw_, s_.overview && !single); overviewSw_->setEnabled(!single);
     setSw(blankSw_, s_.keepBlank); blankSw_->setEnabled(!single);
-    setSw(safeMarginSw_, s_.safeOuterMargin); safeMarginSw_->setEnabled(!single);
     calibSpin_->setEnabled(s_.calibBox);
     setSpin(calibSpin_, s_.calibCm);
     setSpin(lineWidthSpin_, s_.lineWidth);

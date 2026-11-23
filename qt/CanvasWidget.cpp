@@ -217,6 +217,15 @@ void CanvasWidget::paintEvent(QPaintEvent*) {
         const QPointF o = mode_ == Layout ? off_ : QPointF(0, 0);
         p.translate(origin_ + o * scale_);
         p.scale(scale_, scale_);
+        // Layout mode, multi-page: the pattern's outer edge (the sides with no neighbouring page to splice with)
+        // never relies on the margin strip for unique content any more (see core/layout.cpp safeOuterMargin) - the
+        // page grid grows as needed to keep everything inside it. Clip the drawn pattern to that exact same safe
+        // area (the union of every page's own frame, no gaps since frames abut) so the preview shows precisely
+        // what the PDF will: normally this clip has nothing to cut (the grid already covers the content), but it
+        // keeps the preview honest - if something were ever miscalculated, it would show up here instead of being
+        // silently invisible the way an unclipped preview would be.
+        if (mode_ == Layout && grid_.valid && !grid_.singlePage)
+            p.setClipRect(QRectF(grid_.strip, grid_.strip, grid_.nx * grid_.Wp, grid_.ny * grid_.Hp).translated(-o), Qt::IntersectClip);
         // Import step: neutral teal.  Layout step: what will be printed (colour and line width of the settings).
         const bool paper = mode_ == Layout;
         const QColor base = paper ? (useOrig_ ? QColor(Qt::black) : lineColor_) : QColor("#0B5E57");

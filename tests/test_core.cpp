@@ -32,7 +32,7 @@ int main(int argc, char** argv) {
         CHECK(layout::tilesNeeded(560, 200, 10) == 3 && layout::tilesNeeded(201, 200, 10) == 2, "tiles: 560 on 200 -> 3, 201 -> 2");
         // PRD example: 560x380 on A4 -> portrait 6 pages, landscape 4 pages
         plt::Document big = plt::parseString("IN;PU0,0;PD22400,0,22400,15200,0,15200,0,0;");  // 560x380 mm rectangle
-        layout::Params p; p.calibBox = false;
+        layout::Params p; p.calibBox = false; p.safeOuterMargin = false;  // unrelated to this test; pin the classic page counts below
         auto oc = layout::chooseOrientation(big, p);
         CHECK(oc.portraitPages == 6 && oc.landscapePages == 4 && oc.best == layout::Orient::Landscape, "PRD example 6 vs 4 pages, landscape wins");
         std::set<std::string> taken = {"a_A4横.pdf", "a_A4横_2.pdf"};
@@ -70,11 +70,21 @@ int main(int argc, char** argv) {
         layout::Params cp; cp.lineR = 1; cp.lineG = 0; cp.lineB = 0; cp.calibBox = false; cp.alignMarks = false;
         layout::Plan cpl = layout::buildPlan(d, cp);
         CHECK(!cpl.pages.empty() && cpl.pages[0].paths[0].style.r == 1, "line colour applied to pattern");
-        // 190 x 100 mm on A4 portrait (frame width Wp = 190): fits at offset 0, needs 2 columns once shifted right by 30 mm -> shift hint
+        // 190 x 100 mm on A4 portrait (frame width Wp = 190): fits at offset 0, needs 2 columns once shifted right at all
+        // (safeOuterMargin is on by default since round 26, so unlike before there's no margin forgiveness at the outer
+        // edge - content exactly frame-width only fits one column at offX == 0). offX=15 keeps the needed -15mm shift
+        // within shiftHint's default ±20mm search window.
         plt::Document w = plt::parseString("IN;PU0,0;PD7600,0,7600,4000,0,4000,0,0;");  // 190 x 100
-        layout::Params hp; hp.orient = layout::Orient::Portrait; hp.calibBox = false; hp.offX = 30;
+        layout::Params hp; hp.orient = layout::Orient::Portrait; hp.calibBox = false; hp.offX = 15;
         layout::ShiftHint sh = layout::shiftHint(w, hp);
         CHECK(sh.found && sh.dx < 0 && sh.from > sh.to, "shift hint: move left reduces pages");
+        // regression: shiftHint() used to estimate page counts with a hardcoded "outer strip is free" allowance,
+        // ignoring p.safeOuterMargin - so once that flag is on (the default since round 26) its predictions disagreed
+        // with the real engine (layout::buildPlan/tileGeometry), which does respect the flag. Confirm the hint's own
+        // before/after counts actually match what buildPlan produces, both at the un-shifted and shifted offset.
+        CHECK(sh.from == layout::buildPlan(w, hp).nx, "shift hint 'from' count matches the real engine's page count");
+        layout::Params hpShifted = hp; hpShifted.offX += sh.dx; hpShifted.offY += sh.dy;
+        CHECK(sh.to == layout::buildPlan(w, hpShifted).nx, "shift hint 'to' count matches the real engine's page count after applying the shift");
         layout::Params ap; ap.orient = layout::Orient::Portrait; ap.calibBox = false;
         layout::OffsetChoice oc = layout::autoOffset(w, ap);
         CHECK(oc.pages == layout::buildPlan(w, [&] { auto q = ap; q.offX = oc.x; q.offY = oc.y; q.calibBox = false; return q; }()).effectivePages, "autoOffset reports its own page count");
@@ -104,7 +114,7 @@ int main(int argc, char** argv) {
     // 1c'. pages the user set to blank by hand: lines gone, sheet (number + marks) still output, even when empty pages are skipped
     {
         plt::Document d = plt::parseString("IN;PU0,0;PD12000,0,12000,8000,0,8000,0,0;");  // 300 x 200 mm -> two landscape A4 pages
-        layout::Params p; p.orient = layout::Orient::Landscape; p.calibBox = false; p.overview = false; p.margin = 10;
+        layout::Params p; p.orient = layout::Orient::Landscape; p.calibBox = false; p.overview = false; p.margin = 10; p.safeOuterMargin = false;  // unrelated to this test; pin the classic 2-page grid below
         layout::Plan a = layout::buildPlan(d, p);
         CHECK(a.pages.size() == 2 && a.effectivePages == 2, "blank-page test base: two pages with pattern");
         p.blankLabels = {"1-2"};
@@ -196,7 +206,7 @@ int main(int argc, char** argv) {
             // and only grazes the middle column's margin strip (not its frame) - middle column: strip has content, frame
             // doesn't, so it's auto-skipped yet "recoverable".
             plt::Document d4 = plt::parseString("IN;PU0,0;PD0,4000;PU800,2080;PD10800,2080;PU22280,2080;PD28000,2080;");
-            layout::Params r2; r2.orient = layout::Orient::Landscape; r2.calibBox = false; r2.overview = false; r2.alignMarks = false; r2.pageNumbers = false; r2.margin = 10;
+            layout::Params r2; r2.orient = layout::Orient::Landscape; r2.calibBox = false; r2.overview = false; r2.alignMarks = false; r2.pageNumbers = false; r2.margin = 10; r2.safeOuterMargin = false;  // unrelated to this test; pin the classic 3-column grid below
             layout::Plan pl2 = layout::buildPlan(d4, r2);
             CHECK(pl2.nx == 3 && pl2.ny == 1, "3 columns, 1 row");
             auto findCol = [&](const layout::Plan& pl, int col) -> const layout::Page* {
@@ -230,7 +240,7 @@ int main(int argc, char** argv) {
             // content, so a printer's own non-printable edge can't silently lose anything there - opt-in (off by
             // default, so existing layouts/page counts are untouched), since it can need one more page/row.
             plt::Document d5 = plt::parseString("IN;PU0,0;PD22400,0;");  // 560 mm wide single horizontal line
-            layout::Params off; off.orient = layout::Orient::Landscape; off.calibBox = false; off.overview = false; off.alignMarks = false; off.pageNumbers = false; off.margin = 10;
+            layout::Params off; off.orient = layout::Orient::Landscape; off.calibBox = false; off.overview = false; off.alignMarks = false; off.pageNumbers = false; off.margin = 10; off.safeOuterMargin = false;  // explicit: this is the "off" side of the on/off comparison below
             layout::Params on = off; on.safeOuterMargin = true;
             layout::Plan plOff = layout::buildPlan(d5, off), plOn = layout::buildPlan(d5, on);
             CHECK(plOn.nx > plOff.nx, "safeOuterMargin needs at least one more column here (same content, less usable width per column)");
