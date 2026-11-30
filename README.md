@@ -1,28 +1,38 @@
-# PLT 转多规格 PDF 排版工具（开发工程）
+# 纸样唛架排版切割软件（斯米特 ST-1200PQ）V0.3
 
-## 里程碑
-| 里程碑 | 内容 | 状态 |
-|---|---|---|
-| M1 | 核心引擎（Qt 无关 C++17）：PLT 解析、分页/重叠/对位标记、最省纸方向、校准框、页码/水印、拼接效果图、输出命名；命令行工具；单元测试 | 已完成，已用 5 个真实 PLT 验证 |
-| M2 | Qt6 界面（单文件三步）+ `qt/PdfExporterQt`（QPdfWriter，中文字体嵌入） | 已完成（Qt 6.4.2 编译通过；offscreen 截图 + 自动化界面测试通过；未在 Windows 实机验证） |
-| M3 | 批量转换（队列≤20、逐一预览、限并发导出、结果报告） | 已完成（Linux 无头测试通过；未在 Windows 实机验证；未做项见 HANDOFF） |
+Windows 桌面软件：导入服装纸样 PLT（HP-GL）→ 自动排版 → 按“喷墨 → 沿切割线切裁片 → 切分割线”输出，
+可发送到机器（RS232），也可保存为 PLT 文件。对应需求文档 PRD V0.3。
 
-## 构建与测试（核心，无需 Qt）
-    cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure
-    build/plt2pdf tests/data/xxx.plt -o out --paper A4 --orient auto --overview
+## 运行
+- 开发/试用：双击 `run.bat`（需要已安装 Python 3.10+，首次会自动建虚拟环境并安装依赖）。
+- 生成 exe：双击 `build.bat`，结果在 `dist\PatternMarkerCut\`，整个文件夹一起拷贝即可。
+- 没有 Python 环境：把本文件夹放到 GitHub 仓库，`.github/workflows/build.yml` 会在 Windows 上自动打包并生成 exe 下载包。
+- `samples\` 里有两份示例 PLT，可直接导入试排版。
 
-## 运行界面（Qt 6）
-    cmake -S . -B build -G Ninja && cmake --build build
-    build/plt_gui                      # 或 build/plt_gui xxx.plt
-    QT_QPA_PLATFORM=offscreen build/plt_gui --demo xxx.plt outdir   # 无头截图三步界面并导出 PDF
-    ctest --test-dir build --output-on-failure                       # core + batch + gui 三组测试（后两组需 pdfinfo）
-    QT_QPA_PLATFORM=offscreen build/plt_gui --demo-batch outdir a.plt b.plt ...   # 无头截图批量五步并导出
+## 使用流程
+1. 设置纸宽、边距；导入一个或多个 PLT（每个文件占一个条带，条带之间是分割线）。
+2. 排版参数：裁片间距（切割线之间，默认 5mm，下限 4.2mm）、分割线预留、允许旋转角度。
+3. 切割设置：切割开/关；开时可设“切割线偏移”（默认外偏 2mm）和分割线“切/不切”。
+4. 设备配置：选串口、波特率（须与机器面板一致）、流控；点“测试连接”，机器画出 10mm 方块后点“已动作”。
+5. 输出确认：选“发送到机器”或“保存 PLT 文件”。
+   - 发送：连接测试通过 + 勾选全部警告后才能开始。每段喷墨发完后，软件会停下，等你确认机器已停止并在面板换成切刀，再发切割数据。
+   - 保存：不需要连接机器；默认单个文件，可勾选按作业段和工序拆成多个文件（8.3 文件名 + 执行顺序清单）。
 
-## 目录
-- `qt/` 界面：`MainWindow`（三步流程、撤销/重做、后台排版/导出）、`CanvasWidget`（缩放/平移/拖拽/框选/分页网格）、`PageRender`（缩略图）、`State.h`（全部可编辑状态）、`PdfExporterQt`
-- `core/docops.*` 旋转/镜像/框选裁剪；`core/pagerange.h` 页码范围解析
-- `core/plt.*` 解析（IN/SP/PU/PD/PA/PR/CI 等；LB 文本与弧线 AA/AR 等记为 unsupported 并提示）；`findFrame/stripFrame` 纸张边框识别与移除（命令行 `--ignore-frame`）
-- `core/layout.*` 分页引擎：页数公式、Liang–Barsky 裁剪、空白页、校准框避让、页码/水印、拼接效果图
-- `core/naming.h` 输出命名 `{原名}_{纸张}{方向}.pdf`，重名自动 `_2`、`_3`，不覆盖
-- `core/pdf_min.*` 仅供命令行/测试的最小矢量 PDF 写入（仅英文字体；正式导出用 Qt）
-- `tests/` 单元测试 + `tests/data/` 5 个真实样例
+## 重要说明
+- “停止”只让软件不再发送后续数据，机器缓冲区里已有的指令仍会执行，请用机器面板暂停或急停。
+- HP-GL 是单向链路，软件无法自动判断机器是否收到，所以连接测试和换刀都需要人工确认。
+- 刀压、速度、半切软件不下发，请在机器面板设置。
+- 设置和日志保存在 `%APPDATA%\PatternMarkerCut\`（settings.json、pmcut.log）。
+
+## 尚未用实机验证的假设（PRD 中的 OPEN 项，需要拿到机器后核对）
+- X 轴 = 纸宽方向，Y 轴 = 走纸方向；每个作业段的 Y 坐标从 0 起算。
+- 笔号：喷墨 SP1，切刀 SP2；PLT 单位 0.025mm；文字 LB 按 GBK 编码输出。
+- 切刀的刀尖偏距、过切量默认 0；喷墨与切刀的位置偏差（刀绘偏移）尚无校准流程。
+- 串口 115200 8N1 + XON/XOFF 是否被机器接受；U 盘读取的文件名和扩展名规则。
+- 单个 PLT 文件里多次换笔时机器的行为（保存为单个文件前请先小样试切）。
+
+## 开发
+    pip install -r requirements.txt pytest
+    QT_QPA_PLATFORM=offscreen python -m pytest tests     # Windows 下去掉前缀，或用 set
+代码：`pmcut/hpgl.py` 解析与生成，`model.py` 裁片分组分类，`nest.py` 排版，`job.py` 作业段/校验/保存，
+`sender.py` 串口，`gui.py` 界面。
