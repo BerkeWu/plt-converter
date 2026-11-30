@@ -4,6 +4,7 @@ Windows 桌面软件：导入服装纸样 PLT（HP-GL）→ 自动排版 → 按
 可发送到机器（RS232），也可保存为 PLT 文件。对应需求文档 PRD V0.3。
 
 ## 运行
+- 最简单：双击 `install.bat`（自动安装 Python、依赖，并在桌面建快捷方式）。
 - 开发/试用：双击 `run.bat`（需要已安装 Python 3.10+，首次会自动建虚拟环境并安装依赖）。
 - 生成 exe：双击 `build.bat`，结果在 `dist\PatternMarkerCut\`，整个文件夹一起拷贝即可。
 - 没有 Python 环境：把本文件夹放到 GitHub 仓库，`.github/workflows/build.yml` 会在 Windows 上自动打包并生成 exe 下载包。
