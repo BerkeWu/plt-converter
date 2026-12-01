@@ -203,6 +203,7 @@ Page makeOverview(const plt::Document& doc, const Params& p, const Plan& plan) {
 
 Plan buildPlan(const plt::Document& doc, const Params& p) {
     Plan plan;
+    plan.rasterDpi = p.rasterDpi;
     const bool single = p.singlePage;
     const double w = doc.bounds.w(), h = doc.bounds.h();
     const double offX = single ? 0 : p.offX, offY = single ? 0 : p.offY;

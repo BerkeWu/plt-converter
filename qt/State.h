@@ -17,6 +17,7 @@ struct State {
     double margin = 10;       // mm: sheet edge -> 拼接框/页边距线 = the whole strip outside the frame carries overlap pattern
     double offX = 0, offY = 0;
     bool singlePage = false, pageNumbers = true, calibBox = true, alignMarks = true, overview = true, keepBlank = false;
+    bool vectorExport = false;  // 导出矢量 PDF（给绘图仪直连用）：默认关闭，导出按 300dpi 栅格化，防止被逆向转回可编辑的矢量纸样
     QColor alignColor = QColor("#2563EB");   // 拼接对位标记颜色（默认蓝色）
     double calibCm = 5, lineWidth = 0.1;   // 校准框 5 cm, 线宽 0.1 mm
     bool fileTag = false;     // 页码旁附加文件名（单文件；批量用 BatchOptions::fileTag）
@@ -35,7 +36,7 @@ struct State {
         return paper == o.paper && landscape == o.landscape && autoOrient == o.autoOrient && margin == o.margin &&
                offX == o.offX && offY == o.offY && singlePage == o.singlePage &&
                pageNumbers == o.pageNumbers && calibBox == o.calibBox && alignMarks == o.alignMarks &&
-               overview == o.overview && keepBlank == o.keepBlank && calibCm == o.calibCm && lineWidth == o.lineWidth &&
+               overview == o.overview && keepBlank == o.keepBlank && vectorExport == o.vectorExport && calibCm == o.calibCm && lineWidth == o.lineWidth &&
                fileTag == o.fileTag && blanked == o.blanked && color == o.color && alignColor == o.alignColor && origColor == o.origColor && ignoreFrame == o.ignoreFrame && rot == o.rot &&
                mirror == o.mirror && hasSel == o.hasSel && sel == o.sel && selClip == o.selClip;
     }
@@ -62,6 +63,8 @@ inline layout::Params toParams(const State& s) {
     p.overview = s.overview;
     p.skipEmpty = !s.keepBlank;
     p.safeOuterMargin = true;   // 第 27 轮起强制开启，没有关闭入口：纸样最外圈（不跟其他页拼接的一侧）永远不依赖蓝线外的安全区
+    p.rasterDpi = s.vectorExport ? 0 : 300;   // 默认按 300dpi 栅格化导出（见 core/layout.h::Params::rasterDpi）；
+                                               // 「导出矢量 PDF」开关（给绘图仪直连用）打开时才输出真矢量
     for (const QString& b : s.blanked) p.blankLabels.push_back(b.toStdString());
     p.lineWidth = s.lineWidth;
     p.useOriginalColors = s.origColor;
@@ -77,7 +80,7 @@ inline QJsonObject stateToJson(const State& s) {
     o["paper"] = s.paper; o["landscape"] = s.landscape; o["autoOrient"] = s.autoOrient;
     o["margin"] = s.margin; o["offX"] = s.offX; o["offY"] = s.offY;
     o["singlePage"] = s.singlePage; o["pageNumbers"] = s.pageNumbers; o["calibBox"] = s.calibBox;
-    o["alignMarks"] = s.alignMarks; o["overview"] = s.overview; o["keepBlank"] = s.keepBlank;
+    o["alignMarks"] = s.alignMarks; o["overview"] = s.overview; o["keepBlank"] = s.keepBlank; o["vectorExport"] = s.vectorExport;
     o["calibCm"] = s.calibCm; o["lineWidth"] = s.lineWidth; o["fileTag"] = s.fileTag;
     o["blanked"] = QJsonArray::fromStringList(s.blanked);
     o["color"] = s.color.name(); o["alignColor"] = s.alignColor.name(); o["origColor"] = s.origColor;
@@ -101,6 +104,7 @@ inline State stateFromJson(const QJsonObject& o) {
     s.singlePage = boo("singlePage", s.singlePage); s.pageNumbers = boo("pageNumbers", s.pageNumbers);
     s.calibBox = boo("calibBox", s.calibBox); s.alignMarks = boo("alignMarks", s.alignMarks);
     s.overview = boo("overview", s.overview); s.keepBlank = boo("keepBlank", s.keepBlank);
+    s.vectorExport = boo("vectorExport", false);  // 旧模板没有这个键：一律按栅格化默认处理，不额外放开矢量导出
     // 旧模板里可能还有 "safeOuterMargin" 键（第 26 轮的开关），忽略即可：第 27 轮起这是强制行为，没有开关
     s.calibCm = num("calibCm", s.calibCm); s.lineWidth = num("lineWidth", s.lineWidth);
     QColor c(str("color", s.color.name())); if (c.isValid()) s.color = c;

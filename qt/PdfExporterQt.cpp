@@ -2,11 +2,16 @@
 
 #include <QFile>
 #include <QFont>
+#include <QImage>
 #include <QPageSize>
 #include <QPainter>
 #include <QPdfWriter>
 #include <QRegularExpression>
 #include <algorithm>
+#include <cmath>
+#include <mutex>
+
+#include "RenderLock.h"
 
 namespace {
 
@@ -57,11 +62,58 @@ bool addNoScalingHint(const QString& file) {
     return f.write(add) == add.size();
 }
 
+// Draws one page's pattern lines + text with the painter already positioned/scaled in millimetre units (k = that
+// painter's own px-per-mm, used only to compensate font metrics - see the comment at its one text-sizing use below).
+// Shared between the real PDF painter (vector pages) and an offscreen QImage painter (rasterised pages), so the two
+// modes render pixel-for-pixel/point-for-point the same content and only differ in what ends up in the PDF file.
+void drawPageContent(QPainter& p, const layout::Page& pg, double k) {
+    for (const auto& path2 : pg.paths) {
+        QPen pen(QColor::fromRgbF(path2.style.r, path2.style.g, path2.style.b));
+        pen.setWidthF(path2.style.widthMm);
+        pen.setCapStyle(Qt::RoundCap); pen.setJoinStyle(Qt::RoundJoin);
+        if (path2.style.dashed && path2.style.dashMm > 0 && path2.style.widthMm > 0) {
+            pen.setCapStyle(Qt::FlatCap);  // round caps would fill the gaps
+            pen.setDashPattern({path2.style.dashMm / path2.style.widthMm, path2.style.gapMm / path2.style.widthMm});  // units = pen widths
+        } else if (path2.style.dashed) pen.setStyle(Qt::DashLine);
+        p.setPen(pen);
+        QPolygonF poly;
+        for (const auto& pt : path2.pts) poly << QPointF(pt.x, pt.y);
+        p.drawPolyline(poly);
+    }
+    for (const auto& t : pg.texts) {
+        QFont f(QStringLiteral("Microsoft YaHei"));
+        f.setPointSizeF(t.sizePt / k);       // font sizes are device-relative; compensate for the painter scale
+        f.setBold(t.bold);
+        p.setFont(f);
+        const QColor col = onWhite(QColor::fromRgbF(t.r, t.g, t.b), t.alpha);
+        const QString s = QString::fromUtf8(t.utf8.c_str());
+        // Measure at a large pixel size and scale down: metrics of a 0.6 pt font (the painter is scaled by k) are unreliable.
+        QFont mf = f;
+        mf.setPixelSize(1000);
+        const double wMm = QFontMetricsF(mf).horizontalAdvance(s) / 1000.0 * (t.sizePt * layout::kPtMm);
+        const double x0 = t.center ? t.x - wMm / 2 : t.x;
+        p.setPen(col);
+        p.drawText(QPointF(x0, t.y), s);
+        if (t.boxed) {
+            const double capMm = layout::kCapRatio * t.sizePt * layout::kPtMm, pad = layout::kBoxPadMm;
+            QPen bp(col);
+            bp.setWidthF(0.35);
+            bp.setJoinStyle(Qt::MiterJoin);
+            p.setPen(bp);
+            p.setBrush(Qt::NoBrush);
+            p.drawRect(QRectF(x0 - pad, t.y - capMm - pad, wMm + 2 * pad, capMm + 2 * pad));
+        }
+    }
+}
+
 }  // namespace
 
 QString PdfExporterQt::write(const layout::Plan& plan, const QString& path, const std::function<bool(int, int)>& progress) {
     const QString tmp = path + ".part";
     {
+        // Runs on its own thread (export button) or the caller's (exportBlocking) - see RenderLock.h for why this
+        // needs the same lock as plan computation's page thumbnails.
+        std::lock_guard<std::mutex> renderLock(pageRenderMutex());
         QPdfWriter w(tmp);
         const int res = 1200;                       // dpi: 0.02 mm resolution, coordinates stay vector
         w.setResolution(res);
@@ -76,42 +128,27 @@ QString PdfExporterQt::write(const layout::Plan& plan, const QString& path, cons
             if (i == 0) { if (!p.begin(&w)) return QStringLiteral("无法写入文件"); } else w.newPage();
             p.resetTransform();
             p.scale(k, k);
-            for (const auto& path2 : pg.paths) {
-                QPen pen(QColor::fromRgbF(path2.style.r, path2.style.g, path2.style.b));
-                pen.setWidthF(path2.style.widthMm);
-                pen.setCapStyle(Qt::RoundCap); pen.setJoinStyle(Qt::RoundJoin);
-                if (path2.style.dashed && path2.style.dashMm > 0 && path2.style.widthMm > 0) {
-                    pen.setCapStyle(Qt::FlatCap);  // round caps would fill the gaps
-                    pen.setDashPattern({path2.style.dashMm / path2.style.widthMm, path2.style.gapMm / path2.style.widthMm});  // units = pen widths
-                } else if (path2.style.dashed) pen.setStyle(Qt::DashLine);
-                p.setPen(pen);
-                QPolygonF poly;
-                for (const auto& pt : path2.pts) poly << QPointF(pt.x, pt.y);
-                p.drawPolyline(poly);
-            }
-            for (const auto& t : pg.texts) {
-                QFont f(QStringLiteral("Microsoft YaHei"));
-                f.setPointSizeF(t.sizePt / k);       // font sizes are device-relative; compensate for the painter scale
-                f.setBold(t.bold);
-                p.setFont(f);
-                const QColor col = onWhite(QColor::fromRgbF(t.r, t.g, t.b), t.alpha);
-                const QString s = QString::fromUtf8(t.utf8.c_str());
-                // Measure at a large pixel size and scale down: metrics of a 0.6 pt font (the painter is scaled by k) are unreliable.
-                QFont mf = f;
-                mf.setPixelSize(1000);
-                const double wMm = QFontMetricsF(mf).horizontalAdvance(s) / 1000.0 * (t.sizePt * layout::kPtMm);
-                const double x0 = t.center ? t.x - wMm / 2 : t.x;
-                p.setPen(col);
-                p.drawText(QPointF(x0, t.y), s);
-                if (t.boxed) {
-                    const double capMm = layout::kCapRatio * t.sizePt * layout::kPtMm, pad = layout::kBoxPadMm;
-                    QPen bp(col);
-                    bp.setWidthF(0.35);
-                    bp.setJoinStyle(Qt::MiterJoin);
-                    p.setPen(bp);
-                    p.setBrush(Qt::NoBrush);
-                    p.drawRect(QRectF(x0 - pad, t.y - capMm - pad, wMm + 2 * pad, capMm + 2 * pad));
-                }
+            if (plan.rasterDpi > 0) {
+                // Flatten this page's pattern + text to a raster image first, then embed just that image - see
+                // core/layout.h::Params::rasterDpi. The page itself (size, position on the sheet) stays exact mm
+                // placement; only the pattern CONTENT inside it becomes pixels, so a reader can get back a picture
+                // of the lines but not the clean 1:1 vector geometry a PLT needs to be re-cut from, while printing
+                // identically to a vector page at this resolution.
+                const double k2 = plan.rasterDpi / 25.4;
+                const int pxW = std::max(1, static_cast<int>(std::ceil(pg.w * k2)));
+                const int pxH = std::max(1, static_cast<int>(std::ceil(pg.h * k2)));
+                QImage img(pxW, pxH, QImage::Format_RGB32);
+                img.fill(Qt::white);
+                img.setDotsPerMeterX(static_cast<int>(std::lround(plan.rasterDpi / 0.0254)));
+                img.setDotsPerMeterY(static_cast<int>(std::lround(plan.rasterDpi / 0.0254)));
+                QPainter ip(&img);
+                ip.setRenderHint(QPainter::Antialiasing, true);
+                ip.scale(k2, k2);
+                drawPageContent(ip, pg, k2);
+                ip.end();
+                p.drawImage(QRectF(0, 0, pg.w, pg.h), img);
+            } else {
+                drawPageContent(p, pg, k);
             }
             if (progress && !progress(i + 1, n)) { p.end(); QFile::remove(tmp); return QStringLiteral("已取消"); }
         }

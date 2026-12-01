@@ -6,7 +6,11 @@
 #include <QPainter>
 #include <QPen>
 
+#include "RenderLock.h"
+
 QImage renderPageThumb(const layout::Page& pg, int maxSide, bool redBorder) {
+    // Runs on a background (QtConcurrent) thread - see RenderLock.h for why this needs the lock.
+    std::lock_guard<std::mutex> renderLock(pageRenderMutex());
     const double scale = maxSide / std::max(pg.w, pg.h);
     QImage img(std::max(8, int(pg.w * scale + 0.5)), std::max(8, int(pg.h * scale + 0.5)), QImage::Format_ARGB32_Premultiplied);
     img.fill(Qt::white);

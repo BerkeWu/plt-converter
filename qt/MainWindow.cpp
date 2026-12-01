@@ -158,7 +158,7 @@ QString exportJob(std::shared_ptr<const plt::Document> doc, layout::Params p, QV
     try {
         layout::Plan plan = layout::buildPlan(*doc, p);
         layout::Plan sub;
-        sub.pageW = plan.pageW; sub.pageH = plan.pageH;
+        sub.pageW = plan.pageW; sub.pageH = plan.pageH; sub.rasterDpi = plan.rasterDpi;
         for (int i : pages)
             if (i >= 0 && i < int(plan.pages.size())) sub.pages.push_back(std::move(plan.pages[i]));
         if (sub.pages.empty()) return QObject::tr("没有可导出的页面");
@@ -554,6 +554,8 @@ QWidget* MainWindow::buildLayoutPanel() {
     addSwitch(tr("添加拼接效果图（PDF 最后一页）"), overviewSw_, [](State& s, bool v) { s.overview = v; });
     addSwitch(tr("输出空白页"), blankSw_, [](State& s, bool v) { s.keepBlank = v; });
     l->addWidget(noteLabel(tr("纸样最外圈（不与其他页拼接的一侧）始终不依赖蓝线外的安全区，打印机自身的不可打印边距不会丢内容；分页数会相应保证这一点，没有关闭入口。")));
+    addSwitch(tr("导出矢量 PDF（高级）"), vectorSw_, [](State& s, bool v) { s.vectorExport = v; });
+    l->addWidget(noteLabel(tr("默认关闭：导出按 300dpi 栅格化，打印、手工裁剪清晰度不受影响，但无法被逆向转回可编辑的矢量纸样。仅绘图仪直连打印、需要真矢量路径时才打开。")));
 
     marginSlider_ = new NoWheelSlider(Qt::Horizontal);
     marginSlider_->setRange(0, 30);
@@ -1071,6 +1073,7 @@ void MainWindow::syncUi() {
     setSw(calibSw_, s_.calibBox);
     setSw(overviewSw_, s_.overview && !single); overviewSw_->setEnabled(!single);
     setSw(blankSw_, s_.keepBlank); blankSw_->setEnabled(!single);
+    setSw(vectorSw_, s_.vectorExport);
     calibSpin_->setEnabled(s_.calibBox);
     setSpin(calibSpin_, s_.calibCm);
     setSpin(lineWidthSpin_, s_.lineWidth);
@@ -1398,6 +1401,18 @@ void MainWindow::loadFile(const QString& path) {
         emit loaded(false);
         return;
     }
+    // A plan recompute for the file being replaced may still be pending (the 150 ms debounce timer hasn't fired
+    // yet) or actively running in the background when a new file starts loading - e.g. if whatever triggered this
+    // load follows right after a slow synchronous call (a test's exportBlocking, or a real export that blocks the
+    // caller) that never pumped the event loop, so the timer simply never got a chance to fire until now. Left
+    // alone, that leftover timer/computation would fire once this function's own event-loop pumping resumes, land
+    // a result for the OLD document (gen_ check passes - nothing else bumped it since), and get accepted into
+    // last_/meta_ before (or after, clobbering) the fresh parse below replaces it - handing out a stale plan for
+    // a file that no longer matches. Stopping the timer and bumping gen_ here guarantees that can't happen: any
+    // leftover timer is cancelled outright, and any already-running computation's result arrives with a gen_ that
+    // no longer matches, so onPlanResult() discards it instead of accepting it.
+    planTimer_.stop();
+    ++gen_;
     parsing_ = true;
     busy_->show();
     openBtn_->setEnabled(false);

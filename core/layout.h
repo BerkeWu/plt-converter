@@ -44,6 +44,13 @@ struct Params {
     std::vector<std::string> blankLabels;  // pages ("行-列") the user set to blank by hand: pattern removed, sheet still output (marks + number)
     std::string fileTag;     // batch: short file name printed next to the page number (UTF-8, empty = off)
     bool singlePage = false;  // whole drawing on ONE page (page = drawing + 2*margin); no page number/align marks
+    int rasterDpi = 300;    // >0: PDF pages are flattened to a raster image at this resolution instead of real vector
+                              // path/text draw operators (see qt/PdfExporterQt.cpp); 0 = vector output. Rasterising is
+                              // the default so an exported PDF cannot be read back into an editable 1:1 vector PLT
+                              // with the precision needed to actually cut from - 300 dpi keeps full visual fidelity
+                              // for printing and hand-cutting, which is all the output is for in that case. Vector
+                              // output (0) stays available for customers who feed the PDF straight to a cutting
+                              // plotter, where printable visual fidelity isn't enough - the plotter needs real paths.
     std::string topMark = "好样纸样plt转换器";
     std::string bottomMark = "打印时，打印比例请选择「按实际」或「100%」";
     std::string overviewTitle = "拼接效果图";
@@ -73,6 +80,7 @@ struct Page {
 };
 
 struct Plan {
+    int rasterDpi = 300;                // copied from Params::rasterDpi; see its comment
     double pageW = 0, pageH = 0;       // oriented paper size
     double Wp = 0, Hp = 0;             // registration frame size = tile step (frames of neighbouring pages abut)
     double inset = 0;                  // sheet edge -> frame line
