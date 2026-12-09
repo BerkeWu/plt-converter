@@ -301,6 +301,10 @@ QWidget* MainWindow::buildTopBar() {
     modeStamp_->setToolTip(tr("给 PDF 批量添加水印（WPS / Acrobat 的「删除水印」识别不到它）"));
     connect(modeStamp_, &QPushButton::clicked, this, [this] { showStamp(true); });
     ml->addWidget(modeStamp_);
+    modeZip_ = new QPushButton(tr("PDF 压缩"));
+    modeZip_->setToolTip(tr("压缩纸样 PDF 的文件大小（矢量线条不降清晰度）"));
+    connect(modeZip_, &QPushButton::clicked, this, [this] { showZip(true); });
+    ml->addWidget(modeZip_);
 #endif
     l->addWidget(mode);
     return top;
@@ -1651,6 +1655,7 @@ void MainWindow::closeEvent(QCloseEvent* e) {
 
 #ifdef PLT_WITH_WM
 #include "WatermarkPanel.h"
+#include "ZipPanel.h"
 WatermarkPanel* MainWindow::watermarkPanel() {
     if (!wmPanel_) {
         wmPanel_ = new WatermarkPanel;
@@ -1681,10 +1686,32 @@ void MainWindow::showStamp(bool on) {
     else rootStack_->setCurrentIndex(0);
 }
 bool MainWindow::stampVisible() const { return stampPanel_ && rootStack_->currentWidget() == stampPanel_; }
+
+ZipPanel* MainWindow::zipPanel() {
+    if (!zipPanel_) {
+        zipPanel_ = new ZipPanel;
+        rootStack_->addWidget(zipPanel_);
+        connect(zipPanel_, &ZipPanel::leaveRequested, this, [this](int mode) {
+            if (mode == 2) { showWatermark(true); return; }
+            if (mode == 3) { showStamp(true); return; }
+            showZip(false);
+            setBatchMode(mode == 1);
+        });
+    }
+    return zipPanel_;
+}
+void MainWindow::showZip(bool on) {
+    if (on) rootStack_->setCurrentWidget(zipPanel());
+    else rootStack_->setCurrentIndex(0);
+}
+bool MainWindow::zipVisible() const { return zipPanel_ && rootStack_->currentWidget() == zipPanel_; }
 #else
 WatermarkPanel* MainWindow::watermarkPanel() { return nullptr; }
 void MainWindow::showWatermark(bool) {}
 StampPanel* MainWindow::stampPanel() { return nullptr; }
+ZipPanel* MainWindow::zipPanel() { return nullptr; }
+void MainWindow::showZip(bool) {}
+bool MainWindow::zipVisible() const { return false; }
 void MainWindow::showStamp(bool) {}
 bool MainWindow::stampVisible() const { return false; }
 bool MainWindow::watermarkVisible() const { return false; }

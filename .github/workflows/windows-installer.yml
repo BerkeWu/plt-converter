@@ -18,7 +18,7 @@ jobs:
       - name: Install QPDF (vcpkg)
         shell: pwsh
         run: |
-          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install qpdf:x64-windows --clean-after-build
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install qpdf:x64-windows zopfli:x64-windows --clean-after-build
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
       - name: Build, test, deploy, package

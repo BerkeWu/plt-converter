@@ -39,6 +39,7 @@ class QHBoxLayout;
 class ToggleSwitch;
 class WatermarkPanel;
 class StampPanel;
+class ZipPanel;
 
 struct PageMeta {
     int row = -1, col = -1;
@@ -149,6 +150,10 @@ public:
     void showStamp(bool on);
     bool stampVisible() const;
     StampPanel* stampPanel();
+    // ---- "PDF 压缩" mode (core/pdfz) ----
+    void showZip(bool on);
+    bool zipVisible() const;
+    ZipPanel* zipPanel();
     bool batchMode() const { return batch_; }
     void goBatchStep(int step);                          // 0 添加文件, 1 通用参数, 2 自动排版, 3 逐一预览, 4 批量导出
     void addBatchFiles(const QStringList& paths);        // files and/or folders
@@ -184,6 +189,8 @@ private:
     QPushButton* modeWm_ = nullptr;
     StampPanel* stampPanel_ = nullptr;
     QPushButton* modeStamp_ = nullptr;
+    ZipPanel* zipPanel_ = nullptr;
+    QPushButton* modeZip_ = nullptr;
     // construction
     QWidget* buildTopBar();
     QWidget* buildImportPanel();
