@@ -25,7 +25,7 @@ int main(int argc, char** argv) {
     }
     auto r = pdfz::compress(in, out, o);
     if (!r.ok) { std::fprintf(stderr, "失败: %s\n", r.error.c_str()); return 1; }
-    std::printf("%lld -> %lld (%.1f%%)  页 %d  线段 %lld/%lld 已剔除  共用符号 %d（引用 %lld 处）  图片 %d  未处理页 %d\n", r.inBytes, r.outBytes,
-                100.0 * r.outBytes / std::max<long long>(r.inBytes, 1), r.pages, r.culledOps, r.totalOps, r.sharedShapes, r.shapeUses, r.imagesRecoded, r.pagesNotCulled);
+    std::printf("%lld -> %lld (%.1f%%)  页 %d  线段 %lld/%lld 已剔除  共用符号 %d（引用 %lld 处）  图片 %d  字体精简 %d  未处理页 %d\n", r.inBytes, r.outBytes,
+                100.0 * r.outBytes / std::max<long long>(r.inBytes, 1), r.pages, r.culledOps, r.totalOps, r.sharedShapes, r.shapeUses, r.imagesRecoded, r.fontsSubset, r.pagesNotCulled);
     return 0;
 }

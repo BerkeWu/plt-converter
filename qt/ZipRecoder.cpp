@@ -7,9 +7,15 @@
 namespace zipui {
 bool qtRecoder(const pdfz::RawImage& in, int maxW, int maxH, int quality, pdfz::Jpeg& out) {
     if (in.w <= 0 || in.h <= 0 || (in.comps != 1 && in.comps != 3 && in.comps != 4)) return false;
-    if ((size_t)in.w * in.h * in.comps != in.data.size()) return false;
     QImage img;
-    if (in.comps == 1) {
+    int outComps = in.comps == 1 ? 1 : 3;
+    if (in.jpeg) {   // an existing JPEG: decode, (maybe) shrink, encode again
+        if (in.comps == 4 || !img.loadFromData(in.data.data(), (uint)in.data.size(), "JPEG")) return false;
+        if (img.width() != in.w || img.height() != in.h) return false;
+        if (in.comps == 1) { if (img.format() != QImage::Format_Grayscale8) img = img.convertToFormat(QImage::Format_Grayscale8); }
+        else if (img.format() != QImage::Format_RGB888) img = img.convertToFormat(QImage::Format_RGB888);
+    } else if ((size_t)in.w * in.h * in.comps != in.data.size()) return false;
+    else if (in.comps == 1) {
         img = QImage(in.w, in.h, QImage::Format_Grayscale8);
         for (int y = 0; y < in.h; ++y) std::memcpy(img.scanLine(y), in.data.data() + (size_t)y * in.w, (size_t)in.w);
     } else {
@@ -35,7 +41,7 @@ bool qtRecoder(const pdfz::RawImage& in, int maxW, int maxH, int quality, pdfz::
     QBuffer buf(&ba);
     buf.open(QIODevice::WriteOnly);
     if (!img.save(&buf, "JPEG", quality)) return false;
-    out.w = img.width(); out.h = img.height(); out.comps = in.comps == 1 ? 1 : 3;
+    out.w = img.width(); out.h = img.height(); out.comps = outComps;
     out.bytes.assign(ba.begin(), ba.end());
     return true;
 }

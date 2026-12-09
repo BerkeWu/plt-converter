@@ -20,6 +20,11 @@
 #include <unordered_map>
 #include <atomic>
 #include <thread>
+#ifdef PDFZ_HARFBUZZ
+#  include <hb.h>
+#  include <hb-ot.h>
+#  include <hb-subset.h>
+#endif
 #ifdef PDFZ_ZOPFLI
 #  if __has_include(<zopfli/zopfli.h>)
 extern "C" {
@@ -363,14 +368,12 @@ bool readBox(QPDFObjectHandle a, std::array<double, 4>& b) {
     return true;
 }
 
-bool imageFilterPlain(QPDFObjectHandle dict) {
+bool imageFilterIs(QPDFObjectHandle dict, const char* name) {
     auto f = dict.getKey("/Filter");
-    if (f.isNull()) return true;
-    if (f.isName()) return f.getName() == "/FlateDecode";
-    if (f.isArray()) return f.getArrayNItems() == 1 && f.getArrayItem(0).isName() && f.getArrayItem(0).getName() == "/FlateDecode";
+    if (f.isName()) return f.getName() == name;
+    if (f.isArray()) return f.getArrayNItems() == 1 && f.getArrayItem(0).isName() && f.getArrayItem(0).getName() == name;
     return false;
 }
-
 
 #ifdef PDFZ_ZOPFLI
 // Zopfli deflate (zlib container): ~7-12% smaller than zlib -9 on content streams; slow, so it is used for the streams we write
@@ -383,6 +386,295 @@ std::string zopfliZlib(const std::string& in) {
     std::string r((const char*)out, outsize);
     std::free(out);
     return r;
+}
+#endif
+
+// ---------------------------------------------------------------- resource usage scanner
+// Walks every page (through forms and tiling patterns) and records, per indirect object,
+//  - the largest size (pt) an image is painted at,
+//  - the character codes each font is asked to show.
+using OG = std::pair<int, int>;
+OG ogOf(const QPDFObjectHandle& h) { return {h.getObjectID(), h.getGeneration()}; }
+
+struct Scan {
+    std::map<OG, std::pair<double, double>> img;
+    std::map<OG, std::set<unsigned>> codes;
+    std::set<OG> badFont;      // fonts whose text could not be decoded with confidence
+    bool ok = true;            // every content stream was parsed
+    bool noResize = false;     // some image users are invisible to us (annotations, Type3 glyphs)
+    bool noFont = false;
+    long budget = 300000;
+};
+
+struct FontInfo { int bytes = 1; bool bad = false; };
+
+FontInfo fontInfoOf(QPDFObjectHandle f) {
+    FontInfo fi;
+    try {
+        const std::string st = f.getKey("/Subtype").isName() ? f.getKey("/Subtype").getName() : "";
+        if (st == "/Type0") {
+            auto e = f.getKey("/Encoding");
+            if (e.isName() && (e.getName() == "/Identity-H" || e.getName() == "/Identity-V")) fi.bytes = 2; else fi.bad = true;
+        } else if (st == "/TrueType" || st == "/Type1" || st == "/MMType1") fi.bytes = 1;
+        else fi.bad = true;
+    } catch (...) { fi.bad = true; }
+    return fi;
+}
+
+// string operands of one token ("(abc)", "<4142>" or an array of them)
+void tokenStrings(std::string_view t, std::vector<std::string>& out) {
+    size_t i = 0; const size_t n = t.size();
+    while (i < n) {
+        if (t[i] == '(') {
+            std::string s; int depth = 0;
+            for (; i < n; ++i) {
+                char c = t[i];
+                if (c == '\\') {
+                    if (++i >= n) break;
+                    c = t[i];
+                    if (c >= '0' && c <= '7') { int v = 0, k = 0; while (k < 3 && i < n && t[i] >= '0' && t[i] <= '7') { v = v * 8 + (t[i] - '0'); ++i; ++k; } --i; s += (char)v; }
+                    else if (c == 'n') s += '\n'; else if (c == 'r') s += '\r'; else if (c == 't') s += '\t';
+                    else if (c == 'b') s += '\b'; else if (c == 'f') s += '\f';
+                    else if (c == '\n') {} else if (c == '\r') { if (i + 1 < n && t[i + 1] == '\n') ++i; }
+                    else s += c;
+                    continue;
+                }
+                if (c == '(') { if (depth++ > 0) s += c; continue; }
+                if (c == ')') { if (--depth == 0) { ++i; break; } s += c; continue; }
+                s += c;
+            }
+            out.push_back(std::move(s));
+        } else if (t[i] == '<' && !(i + 1 < n && t[i + 1] == '<')) {
+            std::string s; int hi = -1;
+            for (++i; i < n && t[i] != '>'; ++i) {
+                char c = t[i]; int v = (c >= '0' && c <= '9') ? c - '0' : (c >= 'a' && c <= 'f') ? c - 'a' + 10 : (c >= 'A' && c <= 'F') ? c - 'A' + 10 : -1;
+                if (v < 0) continue;
+                if (hi < 0) hi = v; else { s += (char)(hi * 16 + v); hi = -1; }
+            }
+            if (hi >= 0) s += (char)(hi * 16);
+            if (i < n) ++i;
+            out.push_back(std::move(s));
+        } else ++i;
+    }
+}
+
+void scanStream(Scan& S, std::string_view data, QPDFObjectHandle res, const Mat& ctm0, int depth);
+
+void scanForm(Scan& S, QPDFObjectHandle form, QPDFObjectHandle parentRes, const Mat& ctm, int depth, bool isPattern, const Mat* patBase) {
+    try {
+        auto d = form.getDict();
+        Mat m{1, 0, 0, 1, 0, 0};
+        auto mo = d.getKey("/Matrix");
+        if (mo.isArray() && mo.getArrayNItems() == 6) {
+            for (int k = 0; k < 6; ++k) { auto e = mo.getArrayItem(k); if (!e.isNumber()) { S.ok = false; return; } m[k] = e.getNumericValue(); }
+        }
+        Mat c = isPattern ? mul(m, *patBase) : mul(m, ctm);
+        auto r = d.getKey("/Resources");
+        if (!r.isDictionary()) r = parentRes;
+        auto buf = form.getStreamData(qpdf_dl_all);
+        scanStream(S, std::string_view((const char*)buf->getBuffer(), buf->getSize()), r, c, depth + 1);
+    } catch (...) { S.ok = false; }
+}
+
+void scanStream(Scan& S, std::string_view data, QPDFObjectHandle res, const Mat& ctm0, int depth) {
+    if (depth > 12 || --S.budget < 0) { S.ok = false; return; }
+    Parsed P; parse(data, P);
+    if (!P.ok) { S.ok = false; return; }
+    struct G { Mat ctm; OG font{0, 0}; FontInfo fi; bool hasFont = false; };
+    std::vector<G> stack; G g; g.ctm = ctm0;
+    auto sub = [&](const char* k) { return res.isDictionary() ? res.getKey(k) : QPDFObjectHandle::newNull(); };
+    QPDFObjectHandle fonts = sub("/Font"), xos = sub("/XObject"), pats = sub("/Pattern"), egs = sub("/ExtGState");
+    auto nameOf = [&](const Ins& in, size_t k) { return std::string(P.arg(in, k)); };
+    auto showStrings = [&](const Ins& in) {
+        if (!g.hasFont || g.font.first == 0 || g.fi.bad) return;
+        std::vector<std::string> strs;
+        for (size_t k = 0; k < P.nargs(in); ++k) { const Tok& t = P.toks[in.t0 + k]; tokenStrings(P.d.substr(t.b, t.e - t.b), strs); }
+        auto& cs = S.codes[g.font];
+        for (auto& s : strs) {
+            if (g.fi.bytes == 2) { for (size_t i = 0; i + 1 < s.size(); i += 2) cs.insert(((unsigned char)s[i] << 8) | (unsigned char)s[i + 1]); if (s.size() & 1) S.badFont.insert(g.font); }
+            else for (unsigned char ch : s) cs.insert(ch);
+        }
+    };
+    for (const Ins& in : P.ins) {
+        if (in.inl) continue;
+        const std::string_view op = P.op(in);
+        try {
+            if (op == "q") stack.push_back(g);
+            else if (op == "Q") { if (!stack.empty()) { g = stack.back(); stack.pop_back(); } }
+            else if (op == "cm") {
+                if (P.nargs(in) != 6) { S.ok = false; return; }
+                Mat m; for (int k = 0; k < 6; ++k) { if (!P.toks[in.t0 + k].num) { S.ok = false; return; } m[k] = P.toks[in.t0 + k].v; }
+                g.ctm = mul(m, g.ctm);
+            } else if (op == "Do" && P.nargs(in) == 1 && xos.isDictionary()) {
+                auto x = xos.getKey(nameOf(in, 0));
+                if (!x.isStream()) continue;
+                auto st = x.getDict().getKey("/Subtype");
+                if (!st.isName()) continue;
+                if (st.getName() == "/Image") {
+                    if (x.getObjectID() == 0) continue;
+                    auto& u = S.img[ogOf(x)];
+                    u.first = std::max(u.first, std::hypot(g.ctm[0], g.ctm[1]));
+                    u.second = std::max(u.second, std::hypot(g.ctm[2], g.ctm[3]));
+                } else if (st.getName() == "/Form") scanForm(S, x, res, g.ctm, depth, false, nullptr);
+            } else if (op == "Tf" && P.nargs(in) == 2) {
+                g.hasFont = false;
+                auto f = fonts.isDictionary() ? fonts.getKey(nameOf(in, 0)) : QPDFObjectHandle::newNull();
+                if (f.isDictionary() && f.getObjectID() != 0) {
+                    g.font = ogOf(f); g.fi = fontInfoOf(f); g.hasFont = true;
+                    auto st = f.getKey("/Subtype");
+                    if (st.isName() && st.getName() == "/Type3") S.noResize = true;
+                    if (g.fi.bad) S.badFont.insert(g.font);
+                }
+            } else if (op == "Tj" || op == "'" || op == "TJ" || op == "\"") showStrings(in);
+            else if (op == "scn" || op == "SCN" || op == "sc" || op == "SC") {
+                if (P.nargs(in) >= 1 && pats.isDictionary()) {
+                    std::string_view last = P.arg(in, P.nargs(in) - 1);
+                    if (!last.empty() && last[0] == '/') {
+                        auto p = pats.getKey(std::string(last));
+                        if (p.isStream() && p.getDict().getKey("/PatternType").isInteger() && p.getDict().getKey("/PatternType").getIntValue() == 1)
+                            scanForm(S, p, res, g.ctm, depth, true, &ctm0);
+                    }
+                }
+            } else if (op == "gs" && P.nargs(in) == 1 && egs.isDictionary()) {
+                auto e = egs.getKey(nameOf(in, 0));
+                if (e.isDictionary() && e.hasKey("/Font")) S.ok = false;
+            }
+        } catch (...) { S.ok = false; return; }
+    }
+}
+
+Scan scanDocument(QPDF& pdf, std::vector<QPDFPageObjectHelper>& pages) {
+    Scan S;
+    try {
+        auto af = pdf.getRoot().getKey("/AcroForm");
+        if (af.isDictionary()) {   // form fields draw with their own (default resource) fonts; an empty form is harmless
+            auto fl = af.getKey("/Fields");
+            if (!fl.isArray() || fl.getArrayNItems() > 0) S.noFont = true;
+        }
+        for (auto& pg : pages) {
+            auto po = pg.getObjectHandle();
+            auto an = po.getKey("/Annots");
+            if (an.isArray())
+                for (int i = 0; i < an.getArrayNItems(); ++i) {
+                    auto a = an.getArrayItem(i);
+                    if (a.isDictionary() && a.hasKey("/AP")) { S.noFont = true; S.noResize = true; }
+                }
+            Pl_Buffer pl("scan");
+            po.pipePageContents(&pl);
+            pl.finish();
+            auto buf = std::unique_ptr<Buffer>(pl.getBuffer());
+            scanStream(S, std::string_view((const char*)buf->getBuffer(), buf->getSize()), pg.getAttribute("/Resources", false), {1, 0, 0, 1, 0, 0}, 0);
+        }
+    } catch (...) { S.ok = false; }
+    if (!S.ok) { S.noResize = true; S.noFont = true; }
+    return S;
+}
+
+#ifdef PDFZ_HARFBUZZ
+// Keep only the glyphs in use.  Glyph ids are retained (the subsetter empties the unused outlines instead of renumbering), so
+// content streams, CIDToGIDMap, widths and encodings stay valid without any change.
+struct FontFile {
+    QPDFObjectHandle stream;
+    std::set<unsigned> gids, unis;
+    bool bad = false;
+    std::vector<QPDFObjectHandle> descriptors;
+    std::set<unsigned> simpleCodes;
+};
+
+int subsetFonts(QPDF& pdf, const Scan& S) {
+    std::map<OG, FontFile> files;
+    for (auto& kv : S.codes) {
+        if (S.badFont.count(kv.first)) continue;
+        try {
+            QPDFObjectHandle f = pdf.getObject(kv.first.first, kv.first.second);
+            if (!f.isDictionary()) continue;
+            const std::string st = f.getKey("/Subtype").isName() ? f.getKey("/Subtype").getName() : "";
+            QPDFObjectHandle desc, cidmap;
+            bool cid = false;
+            if (st == "/Type0") {
+                auto df = f.getKey("/DescendantFonts");
+                if (!df.isArray() || df.getArrayNItems() != 1) continue;
+                auto d0 = df.getArrayItem(0);
+                if (!d0.isDictionary() || !d0.getKey("/Subtype").isName() || d0.getKey("/Subtype").getName() != "/CIDFontType2") continue;
+                desc = d0.getKey("/FontDescriptor");
+                cidmap = d0.getKey("/CIDToGIDMap");
+                cid = true;
+            } else if (st == "/TrueType") {
+                desc = f.getKey("/FontDescriptor");
+                auto e = f.getKey("/Encoding");
+                if (!e.isNull() && !e.isName()) continue;   // /Differences etc.: leave alone
+            } else continue;
+            if (!desc.isDictionary() || !desc.getKey("/FontFile2").isStream()) continue;
+            QPDFObjectHandle ff = desc.getKey("/FontFile2");
+            if (ff.getObjectID() == 0) continue;
+            FontFile& F = files[ogOf(ff)];
+            F.stream = ff; F.descriptors.push_back(desc);
+            if (cid) {
+                std::string map;
+                const bool identity = cidmap.isNull() || (cidmap.isName() && cidmap.getName() == "/Identity");
+                if (!identity) {
+                    if (!cidmap.isStream()) { F.bad = true; continue; }
+                    auto b = cidmap.getStreamData(qpdf_dl_all);
+                    map.assign((const char*)b->getBuffer(), b->getSize());
+                }
+                for (unsigned c : kv.second) {
+                    unsigned gid = c;
+                    if (!identity) { if (2 * (size_t)c + 1 >= map.size()) continue; gid = ((unsigned char)map[2 * c] << 8) | (unsigned char)map[2 * c + 1]; }
+                    F.gids.insert(gid);
+                }
+            } else {
+                for (unsigned c : kv.second) { if (c >= 128) { F.bad = true; break; } F.simpleCodes.insert(c); F.unis.insert(c); F.unis.insert(0xF000 + c); }
+            }
+        } catch (...) { continue; }
+    }
+    int done = 0;
+    for (auto& kv : files) {
+        FontFile& F = kv.second;
+        if (F.bad) continue;
+        try {
+            auto buf = F.stream.getStreamData(qpdf_dl_all);
+            if (buf->getSize() < 20000) continue;
+            hb_blob_t* blob = hb_blob_create((const char*)buf->getBuffer(), (unsigned)buf->getSize(), HB_MEMORY_MODE_READONLY, nullptr, nullptr);
+            hb_face_t* face = hb_face_create(blob, 0);
+            hb_blob_destroy(blob);
+            bool ok = hb_face_get_glyph_count(face) > 0;
+            if (ok && !F.simpleCodes.empty()) {   // every code must map to a glyph through the font's own cmap, or the viewer would show something else
+                hb_font_t* font = hb_font_create(face);
+                hb_ot_font_set_funcs(font);
+                for (unsigned c : F.simpleCodes) {
+                    hb_codepoint_t g = 0;
+                    if (hb_font_get_nominal_glyph(font, c, &g) || hb_font_get_nominal_glyph(font, 0xF000 + c, &g)) F.gids.insert(g);
+                    else { ok = false; break; }
+                }
+                hb_font_destroy(font);
+            }
+            std::string packed;
+            if (ok) {
+                hb_subset_input_t* in = hb_subset_input_create_or_fail();
+                if (in) {
+                    hb_set_add(hb_subset_input_glyph_set(in), 0);
+                    for (unsigned g : F.gids) hb_set_add(hb_subset_input_glyph_set(in), g);
+                    for (unsigned u : F.unis) hb_set_add(hb_subset_input_unicode_set(in), u);
+                    hb_subset_input_set_flags(in, HB_SUBSET_FLAGS_RETAIN_GIDS | HB_SUBSET_FLAGS_NOTDEF_OUTLINE | HB_SUBSET_FLAGS_PASSTHROUGH_UNRECOGNIZED);
+                    hb_face_t* r = hb_subset_or_fail(face, in);
+                    if (r) {
+                        hb_blob_t* rb = hb_face_reference_blob(r);
+                        unsigned len = 0; const char* p = hb_blob_get_data(rb, &len);
+                        if (len > 0) packed.assign(p, len);
+                        hb_blob_destroy(rb); hb_face_destroy(r);
+                    }
+                    hb_subset_input_destroy(in);
+                }
+            }
+            hb_face_destroy(face);
+            if (packed.empty() || packed.size() * 10 > buf->getSize() * 9) continue;
+            F.stream.replaceStreamData(packed, QPDFObjectHandle::newNull(), QPDFObjectHandle::newNull());
+            F.stream.getDict().replaceKey("/Length1", QPDFObjectHandle::newInteger((long long)packed.size()));
+            for (auto& d : F.descriptors) { d.removeKey("/CIDSet"); d.removeKey("/CharSet"); }
+            ++done;
+        } catch (...) { continue; }
+    }
+    return done;
 }
 #endif
 
@@ -410,6 +702,8 @@ Result compress(const fs::path& in, const fs::path& out, const Options& opt) {
         R.pages = (int)pages.size();
         if (pages.empty()) { R.error = "PDF 没有页面"; return R; }
         const int roundDec = opt.roundDecimals >= 0 ? opt.roundDecimals : (opt.level == Level::Low ? 1 : 3);   // 0.001 pt is far below anything a printer or a screen can show
+
+        const Scan scan = scanDocument(pdf, pages);   // on the original content: image display sizes, glyphs in use
 
         // ---- stage 1: per page cull
         std::vector<std::string> texts(pages.size());
@@ -517,51 +811,53 @@ Result compress(const fs::path& in, const fs::path& out, const Options& opt) {
         }
         auto root = pdf.getRoot();
         root.removeKey("/PieceInfo"); root.removeKey("/Metadata");
+#ifdef PDFZ_HARFBUZZ
+        if (opt.subsetFonts && !scan.noFont) R.fontsSubset = subsetFonts(pdf, scan);
+#endif
 
         // ---- stage 4: big raster images
         {
             const ImageParams ip = imageParams(opt.level);
-            std::map<std::pair<int, int>, std::pair<QPDFObjectHandle, PageUse>> imgs;
-            for (size_t pi = 0; pi < pages.size(); ++pi) {
-                std::map<std::string, QPDFObjectHandle> found;
-                try { found = pages[pi].getImages(); } catch (...) { continue; }
-                for (auto& kv : found) {
-                    auto key = std::make_pair(kv.second.getObjectID(), kv.second.getGeneration());
-                    PageUse u; auto ut = uses[pi].find(kv.first);
-                    if (ut != uses[pi].end()) u = ut->second;
-                    auto it = imgs.find(key);
-                    if (it == imgs.end()) imgs.emplace(key, std::make_pair(kv.second, u));
-                    else { it->second.second.w = std::max(it->second.second.w, u.w); it->second.second.h = std::max(it->second.second.h, u.h); }
-                }
-            }
-            for (auto& kv : imgs) {
-                QPDFObjectHandle im = kv.second.first;
+            for (auto& im : pdf.getAllObjects()) {
                 try {
+                    if (!im.isStream()) continue;
                     auto d = im.getDict();
                     if (!d.getKey("/Subtype").isName() || d.getKey("/Subtype").getName() != "/Image") continue;
+                    d.removeKey("/Metadata");   // per-image XMP packets (Photoshop/Acrobat), several KB each
                     if (d.hasKey("/Mask") || d.hasKey("/Decode") || (d.getKey("/ImageMask").isBool() && d.getKey("/ImageMask").getBoolValue())) continue;
                     if (!d.getKey("/BitsPerComponent").isInteger() || d.getKey("/BitsPerComponent").getIntValue() != 8) continue;
-                    if (!imageFilterPlain(d) || !d.getKey("/ColorSpace").isName()) continue;
+                    if (!d.getKey("/ColorSpace").isName()) continue;
                     const std::string cs = d.getKey("/ColorSpace").getName();
                     const int comps = cs == "/DeviceGray" ? 1 : cs == "/DeviceRGB" ? 3 : cs == "/DeviceCMYK" ? 4 : 0;
                     if (!comps) continue;
+                    const bool isJpeg = imageFilterIs(d, "/DCTDecode");
+                    if (!isJpeg && !imageFilterIs(d, "/FlateDecode") && !d.getKey("/Filter").isNull()) continue;
+                    if (isJpeg && comps == 4) continue;   // CMYK JPEG (Adobe inversion rules): leave alone
                     const int w = (int)d.getKey("/Width").getIntValue(), h = (int)d.getKey("/Height").getIntValue();
                     auto raw = im.getRawStreamData();
                     if (!raw || raw->getSize() < 60000 || w <= 0 || h <= 0) continue;
-                    auto dec = im.getStreamData(qpdf_dl_all);
-                    if (!dec || dec->getSize() != (size_t)w * h * comps) continue;
                     const bool canRecode = opt.level != Level::High && opt.recoder;
-                    if (!canRecode) {   // lossless: same pixels, deflated again at the maximum level by the writer
-                        const std::string pix((const char*)dec->getBuffer(), dec->getSize());
-                        im.replaceStreamData(pix, QPDFObjectHandle::newNull(), QPDFObjectHandle::newNull());
-                        im.getDict().removeKey("/DecodeParms");
-                        continue;
+                    RawImage ri; ri.w = w; ri.h = h; ri.comps = comps; ri.jpeg = isJpeg;
+                    if (isJpeg) {
+                        if (!canRecode) continue;
+                        ri.data.assign(raw->getBuffer(), raw->getBuffer() + raw->getSize());
+                    } else {
+                        auto dec = im.getStreamData(qpdf_dl_all);
+                        if (!dec || dec->getSize() != (size_t)w * h * comps) continue;
+                        if (!canRecode) {   // lossless: same pixels, deflated again at the maximum level by the writer
+                            const std::string pix((const char*)dec->getBuffer(), dec->getSize());
+                            im.replaceStreamData(pix, QPDFObjectHandle::newNull(), QPDFObjectHandle::newNull());
+                            im.getDict().removeKey("/DecodeParms");
+                            continue;
+                        }
+                        ri.data.assign(dec->getBuffer(), dec->getBuffer() + dec->getSize());
                     }
-                    RawImage ri; ri.w = w; ri.h = h; ri.comps = comps;
-                    ri.data.assign(dec->getBuffer(), dec->getBuffer() + dec->getSize());
                     int mw = 0, mh = 0;
-                    const PageUse& u = kv.second.second;
-                    if (u.w > 0 && u.h > 0) { mw = (int)std::ceil(u.w / 72.0 * ip.dpi); mh = (int)std::ceil(u.h / 72.0 * ip.dpi); }
+                    auto ut = scan.img.find(ogOf(im));
+                    if (!scan.noResize && ut != scan.img.end() && ut->second.first > 0 && ut->second.second > 0) {
+                        mw = std::max(1, (int)std::ceil(ut->second.first / 72.0 * ip.dpi));
+                        mh = std::max(1, (int)std::ceil(ut->second.second / 72.0 * ip.dpi));
+                    }
                     Jpeg jp;
                     if (!opt.recoder(ri, mw, mh, ip.quality, jp) || jp.bytes.empty()) continue;
                     if (jp.bytes.size() * 10 > raw->getSize() * 9) continue;   // not worth it

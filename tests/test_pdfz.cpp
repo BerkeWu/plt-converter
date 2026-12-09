@@ -157,6 +157,47 @@ int main() {
     CHECK(r.ok && r.imagesRecoded == 1);
     CHECK(seenMaxW == (int)std::ceil(150.0 / 72 * 300));   // displayed 150 pt wide at 300 dpi
     CHECK(r.outBytes < 20000);
+    // ---- 4b. an image painted through a tiling pattern: display size = image matrix x pattern matrix (400 x 0.5 = 200 pt)
+    {
+        QPDF q; q.emptyPDF();
+        QPDFPageDocumentHelper doc(q);
+        QPDFObjectHandle page = QPDFObjectHandle::parse("<< /Type /Page /MediaBox [0 0 300 300] /Resources << >> >>");
+        page = q.makeIndirectObject(page);
+        std::string pix(600 * 600 * 3, 0);
+        std::mt19937 rng(2);
+        for (auto& ch : pix) ch = (char)(rng() & 0xff);
+        QPDFObjectHandle img = QPDFObjectHandle::newStream(&q, pix);
+        auto id = img.getDict();
+        id.replaceKey("/Type", QPDFObjectHandle::newName("/XObject"));
+        id.replaceKey("/Subtype", QPDFObjectHandle::newName("/Image"));
+        id.replaceKey("/Width", QPDFObjectHandle::newInteger(600));
+        id.replaceKey("/Height", QPDFObjectHandle::newInteger(600));
+        id.replaceKey("/ColorSpace", QPDFObjectHandle::newName("/DeviceRGB"));
+        id.replaceKey("/BitsPerComponent", QPDFObjectHandle::newInteger(8));
+        QPDFObjectHandle pat = QPDFObjectHandle::newStream(&q, "q\n400 0 0 400 0 0 cm\n/Im0 Do\nQ\n");
+        auto pd = pat.getDict();
+        pd.replaceKey("/Type", QPDFObjectHandle::newName("/Pattern"));
+        pd.replaceKey("/PatternType", QPDFObjectHandle::newInteger(1));
+        pd.replaceKey("/PaintType", QPDFObjectHandle::newInteger(1));
+        pd.replaceKey("/TilingType", QPDFObjectHandle::newInteger(1));
+        pd.replaceKey("/BBox", QPDFObjectHandle::parse("[0 0 400 400]"));
+        pd.replaceKey("/XStep", QPDFObjectHandle::newInteger(400));
+        pd.replaceKey("/YStep", QPDFObjectHandle::newInteger(400));
+        pd.replaceKey("/Matrix", QPDFObjectHandle::parse("[0.5 0 0 0.5 0 0]"));
+        auto pxo = QPDFObjectHandle::newDictionary(); pxo.replaceKey("/Im0", img);
+        auto pres = QPDFObjectHandle::newDictionary(); pres.replaceKey("/XObject", pxo);
+        pd.replaceKey("/Resources", pres);
+        auto pats = QPDFObjectHandle::newDictionary(); pats.replaceKey("/P0", pat);
+        auto res = QPDFObjectHandle::newDictionary(); res.replaceKey("/Pattern", pats);
+        page.replaceKey("/Resources", res);
+        page.replaceKey("/Contents", QPDFObjectHandle::newStream(&q, "/Pattern cs\n/P0 scn\n0 0 300 300 re\nf\n"));
+        doc.addPage(QPDFPageObjectHelper(page), false);
+        QPDFWriter w(q, in.string().c_str()); w.write();
+    }
+    seenMaxW = -1;
+    r = pdfz::compress(in, out, opt);
+    CHECK(r.ok && r.imagesRecoded == 1);
+    CHECK(seenMaxW == (int)std::ceil(200.0 / 72 * 300));
     // ---- 5. output must not overwrite the input
     r = pdfz::compress(in, in, opt);
     CHECK(!r.ok);
