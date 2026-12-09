@@ -43,7 +43,7 @@ std::filesystem::path fsPath(const QString& s) {
 
 QString outputPathFor(const QString& src, const QString& suffix) {
     const QFileInfo fi(src);
-    const QString base = fi.absolutePath() + "/" + fi.completeBaseName() + suffix;
+    const QString base = fi.absolutePath() + "/压缩/" + fi.completeBaseName() + suffix;
     QString p = base + ".pdf";
     for (int n = 2; QFileInfo::exists(p); ++n) p = base + QString::number(n) + ".pdf";
     return p;
@@ -160,7 +160,7 @@ ZipPanel::ZipPanel(QWidget* parent) : QWidget(parent) {
     cmpNote_->setWordWrap(true); cmpNote_->setProperty("note", true);
     right->addWidget(cmpNote_);
     right->addStretch(1);
-    auto* outNote = new QLabel(tr("压缩后的文件保存在原文件旁边，文件名加「_压缩」，不会覆盖原文件。如果压缩后反而更大，就不输出。"));
+    auto* outNote = new QLabel(tr("压缩后的文件保存在原文件所在文件夹里的「压缩」文件夹中，文件名加「_new」，不会覆盖原文件。如果压缩后反而更大，就不输出。"));
     outNote->setWordWrap(true); outNote->setProperty("note", true);
     right->addWidget(outNote);
     runBtn_ = new QPushButton(tr("开始压缩"));
@@ -381,6 +381,7 @@ void ZipPanel::startRun() {
     });
     w->setFuture(QtConcurrent::mapped(pool, jobs, [lv, doneCount](const QPair<QString, QString>& j) {
         One o; o.src = j.first; o.dst = j.second;
+        QDir().mkpath(QFileInfo(j.second).absolutePath());
         const QString tmp = j.second + ".zip-tmp";
         const auto r = pdfz::compress(zipui::fsPath(j.first), zipui::fsPath(tmp), optionsFor(lv));
         std::error_code ec;

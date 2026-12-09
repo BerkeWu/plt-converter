@@ -18,8 +18,8 @@ class QRadioButton;
 class QTreeWidget;
 
 namespace zipui {
-// "原名_压缩.pdf" beside the source, never overwriting (adds 2, 3 ... when taken)
-QString outputPathFor(const QString& src, const QString& suffix = QStringLiteral("_压缩"));
+// "<source folder>/压缩/原名_new.pdf", never overwriting (adds 2, 3 ... when taken); the folder is created when writing
+QString outputPathFor(const QString& src, const QString& suffix = QStringLiteral("_new"));
 QString humanSize(qint64 bytes);
 std::filesystem::path fsPath(const QString& s);
 }  // namespace zipui

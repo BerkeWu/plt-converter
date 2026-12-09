@@ -17,7 +17,7 @@ struct State {
     double margin = 10;       // mm: sheet edge -> 拼接框/页边距线 = the whole strip outside the frame carries overlap pattern
     double offX = 0, offY = 0;
     bool singlePage = false, pageNumbers = true, calibBox = true, alignMarks = true, overview = true, keepBlank = false;
-    bool vectorExport = false;  // 导出矢量 PDF（给绘图仪直连用）：默认关闭，导出按 300dpi 栅格化，防止被逆向转回可编辑的矢量纸样
+    bool vectorExport = true;   // 导出矢量 PDF：默认打开（用户 12-09 要求）；关闭后导出按 300dpi 栅格化，防止被逆向转回可编辑的矢量纸样
     QColor alignColor = QColor("#2563EB");   // 拼接对位标记颜色（默认蓝色）
     double calibCm = 5, lineWidth = 0.1;   // 校准框 5 cm, 线宽 0.1 mm
     bool fileTag = false;     // 页码旁附加文件名（单文件；批量用 BatchOptions::fileTag）
@@ -104,7 +104,7 @@ inline State stateFromJson(const QJsonObject& o) {
     s.singlePage = boo("singlePage", s.singlePage); s.pageNumbers = boo("pageNumbers", s.pageNumbers);
     s.calibBox = boo("calibBox", s.calibBox); s.alignMarks = boo("alignMarks", s.alignMarks);
     s.overview = boo("overview", s.overview); s.keepBlank = boo("keepBlank", s.keepBlank);
-    s.vectorExport = boo("vectorExport", false);  // 旧模板没有这个键：一律按栅格化默认处理，不额外放开矢量导出
+    s.vectorExport = boo("vectorExport", true);   // 旧模板没有这个键：按新默认（矢量导出）处理
     // 旧模板里可能还有 "safeOuterMargin" 键（第 26 轮的开关），忽略即可：第 27 轮起这是强制行为，没有开关
     s.calibCm = num("calibCm", s.calibCm); s.lineWidth = num("lineWidth", s.lineWidth);
     QColor c(str("color", s.color.name())); if (c.isValid()) s.color = c;

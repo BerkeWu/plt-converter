@@ -29,9 +29,10 @@ private slots:
     void outputNaming() {
         QTemporaryDir t;
         QFile f(t.filePath("a.pdf")); QVERIFY(f.open(QIODevice::WriteOnly)); f.close();
-        QCOMPARE(zipui::outputPathFor(t.filePath("a.pdf")), t.filePath("a_压缩.pdf"));
-        QFile g(t.filePath("a_压缩.pdf")); QVERIFY(g.open(QIODevice::WriteOnly)); g.close();
-        QCOMPARE(zipui::outputPathFor(t.filePath("a.pdf")), t.filePath("a_压缩2.pdf"));
+        QCOMPARE(zipui::outputPathFor(t.filePath("a.pdf")), t.filePath("压缩/a_new.pdf"));
+        QVERIFY(QDir().mkpath(t.filePath("压缩")));
+        QFile g(t.filePath("压缩/a_new.pdf")); QVERIFY(g.open(QIODevice::WriteOnly)); g.close();
+        QCOMPARE(zipui::outputPathFor(t.filePath("a.pdf")), t.filePath("压缩/a_new2.pdf"));
         QCOMPARE(zipui::humanSize(500), QString("500 B"));
         QCOMPARE(zipui::humanSize(2 * 1048576), QString("2.00 MB"));
     }
@@ -101,8 +102,9 @@ private slots:
         QVERIFY(!written.isEmpty());
         for (const QString& o : written) {
             QVERIFY(QFileInfo::exists(o));
-            QVERIFY(o.endsWith("_压缩.pdf"));
-            QVERIFY(QFileInfo(o).size() < QFileInfo(QString(o).replace("_压缩.pdf", ".pdf")).size());
+            QVERIFY(o.contains("/压缩/") && o.endsWith("_new.pdf"));
+            const QString src = QFileInfo(o).absolutePath() + "/../" + QFileInfo(o).completeBaseName().chopped(4) + ".pdf";
+            QVERIFY(QFileInfo(o).size() < QFileInfo(src).size());
         }
         for (auto& n : names) QCOMPARE(QFileInfo(t.filePath(n)).size(), QFileInfo(QDir(data_).filePath(n)).size());   // originals untouched
         QVERIFY(z->clearQueue());
