@@ -1,4 +1,5 @@
 #include "pdfz.h"
+#include "cmykjpeg.h"
 #include <qpdf/Buffer.hh>
 #include <qpdf/Pl_Buffer.hh>
 #include <qpdf/Pl_Flate.hh>
@@ -13,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -104,6 +106,7 @@ void parse(std::string_view d, Parsed& P) {
             while (i < n) {
                 if (d[i] == '(') { if (!skipString(i)) { P.ok = false; return; } continue; }
                 if (d[i] == '<' && i + 1 < n && d[i + 1] == '<') { ++depth; i += 2; continue; }
+                if (d[i] == '<') { while (i < n && d[i] != '>') ++i; if (i < n) ++i; continue; }   // hex string inside the dictionary
                 if (d[i] == '>' && i + 1 < n && d[i + 1] == '>') { --depth; i += 2; if (depth == 0) break; continue; }
                 ++i;
             }
@@ -570,6 +573,190 @@ Scan scanDocument(QPDF& pdf, std::vector<QPDFPageObjectHelper>& pages) {
     return S;
 }
 
+// ---------------------------------------------------------------- relative offsets
+// Flattened artwork is a long list of "q 1 0 0 1 x y cm <shape> Q" blocks.  Inside one q ... Q the blocks are rewritten as
+// "1 0 0 1 dx dy cm <shape>" with the change of the origin, so equal steps repeat and deflate collapses them.  Only blocks whose
+// body cannot change the graphics state are joined; positions stay exact (integer arithmetic on the decimal text).
+bool scaledNum(std::string_view t, long long& out) {
+    size_t i = 0; bool neg = false;
+    if (i < t.size() && (t[i] == '-' || t[i] == '+')) { neg = t[i] == '-'; ++i; }
+    long long ip = 0, fp = 0; int fd = 0; bool dot = false, any = false;
+    for (; i < t.size(); ++i) {
+        char c = t[i];
+        if (c == '.') { if (dot) return false; dot = true; continue; }
+        if (c < '0' || c > '9') return false;
+        any = true;
+        if (!dot) { ip = ip * 10 + (c - '0'); if (ip > 100000000LL) return false; }
+        else { if (fd >= 6) return false; fp = fp * 10 + (c - '0'); ++fd; }
+    }
+    if (!any) return false;
+    for (; fd < 6; ++fd) fp *= 10;
+    out = (neg ? -1 : 1) * (ip * 1000000LL + fp);
+    return true;
+}
+std::string scaledStr(long long v) {
+    if (v == 0) return "0";
+    std::string s; bool neg = v < 0; if (neg) v = -v;
+    long long ip = v / 1000000, fp = v % 1000000;
+    s = std::to_string(ip);
+    if (fp) { char b[8]; std::snprintf(b, sizeof b, "%06lld", fp); std::string f = b; while (f.back() == '0') f.pop_back(); s += "." + f; }
+    return (neg ? "-" : "") + s;
+}
+bool bodyOp(std::string_view o) {
+    return o == "m" || o == "l" || o == "c" || o == "v" || o == "y" || o == "h" || o == "re" || o == "f" || o == "F" || o == "f*" || o == "S" ||
+           o == "s" || o == "B" || o == "B*" || o == "b" || o == "b*" || o == "n" || o == "Do";
+}
+std::string relativize(const std::string& text, long long& blocks) {
+    Parsed P; parse(text, P);
+    if (!P.ok) return text;
+    std::string out; out.reserve(text.size() / 2);
+    const size_t n = P.ins.size();
+    size_t cursor = 0;
+    bool run = false; long long cx = 0, cy = 0; int inRun = 0;
+    auto closeRun = [&] { if (run) { out += "Q\n"; run = false; inRun = 0; } };
+    for (size_t k = 0; k < n;) {
+        const Ins& in = P.ins[k];
+        bool matched = false; size_t j = k;
+        long long x = 0, y = 0;
+        if (!in.inl && P.op(in) == "q" && P.nargs(in) == 0 && k + 2 < n) {
+            const Ins& c = P.ins[k + 1];
+            long long a[6]; bool ok = !c.inl && P.op(c) == "cm" && P.nargs(c) == 6;
+            for (int t = 0; ok && t < 6; ++t) ok = P.toks[c.t0 + t].num && scaledNum(P.arg(c, t), a[t]);
+            if (ok && a[0] == 1000000 && a[1] == 0 && a[2] == 0 && a[3] == 1000000) {
+                j = k + 2;
+                while (j < n && !P.ins[j].inl && bodyOp(P.op(P.ins[j]))) ++j;
+                if (j < n && !P.ins[j].inl && P.op(P.ins[j]) == "Q" && P.nargs(P.ins[j]) == 0) { matched = true; x = a[4]; y = a[5]; }
+            }
+        }
+        std::string_view gap = P.d.substr(cursor, in.b - cursor);
+        bool gapBlank = true;
+        for (char ch : gap) if (!isWs((unsigned char)ch)) { gapBlank = false; break; }
+        if (matched && run && !gapBlank) closeRun();
+        if (matched) {
+            ++blocks;
+            if (j > k + 2) {   // empty bodies (everything culled) simply disappear
+                if (run && inRun >= 200) closeRun();   // keep the accumulated float error of the viewer tiny
+                if (!run) { out.append(gap); if (gapBlank && (out.empty() || !isWs((unsigned char)out.back()))) out += "\n"; out += "q\n"; run = true; cx = cy = 0; inRun = 0; }
+                out += "1 0 0 1 " + scaledStr(x - cx) + " " + scaledStr(y - cy) + " cm\n";
+                out.append(P.d.substr(P.ins[k + 2].b, P.ins[j - 1].e - P.ins[k + 2].b));
+                out += "\n";
+                cx = x; cy = y; ++inRun;
+            }
+            cursor = P.ins[j].e; k = j + 1;
+        } else {
+            closeRun();
+            out.append(P.d.substr(cursor, in.e - cursor));
+            cursor = in.e; ++k;
+        }
+    }
+    closeRun();
+    out.append(P.d.substr(cursor));
+    return out;
+}
+
+// Every page of a merged file carried its own copy of the same fonts.  Identical font programs / ToUnicode maps, font descriptors,
+// CID fonts and font dictionaries are stored once and referenced from everywhere (bottom-up, so equal children give equal keys).
+namespace {
+void visitDicts(QPDFObjectHandle h, const std::function<void(QPDFObjectHandle&, const std::string&)>& f, int depth = 0) {
+    if (depth > 12) return;
+    if (h.isStream()) h = h.getDict();
+    if (h.isDictionary()) {
+        for (auto& k : h.getKeys()) {
+            auto v = h.getKey(k);
+            f(h, k);
+            if (!v.isIndirect() && (v.isDictionary() || v.isArray())) visitDicts(v, f, depth + 1);
+        }
+    } else if (h.isArray()) {
+        for (int i = 0; i < h.getArrayNItems(); ++i) {
+            auto v = h.getArrayItem(i);
+            if (!v.isIndirect() && (v.isDictionary() || v.isArray())) visitDicts(v, f, depth + 1);
+        }
+    }
+}
+std::string dictKey(QPDFObjectHandle d) { return d.shallowCopy().unparse(); }
+}  // namespace
+
+int mergeFontObjects(QPDF& pdf) {
+    int merged = 0;
+    auto all = pdf.getAllObjects();
+    // A: streams (font programs, ToUnicode, CIDToGIDMap)
+    {
+        std::unordered_map<std::string, QPDFObjectHandle> seen;
+        for (auto& o : all) {
+            try {
+                visitDicts(o, [&](QPDFObjectHandle& d, const std::string& k) {
+                    if (k != "/FontFile" && k != "/FontFile2" && k != "/FontFile3" && k != "/ToUnicode" && k != "/CIDToGIDMap") return;
+                    auto s = d.getKey(k);
+                    if (!s.isStream() || s.getObjectID() == 0) return;
+                    auto raw = s.getRawStreamData();
+                    std::string key = k + "|";
+                    auto sd = s.getDict();
+                    for (const char* l : {"/Subtype", "/Filter", "/Length1", "/Length2", "/Length3"}) { auto v = sd.getKey(l); key += v.isNull() ? "-" : v.unparse(); key += ","; }
+                    key += "|"; key.append((const char*)raw->getBuffer(), raw->getSize());
+                    auto it = seen.find(key);
+                    if (it == seen.end()) seen.emplace(std::move(key), s);
+                    else if (it->second.getObjectID() != s.getObjectID()) { d.replaceKey(k, it->second); ++merged; }
+                });
+            } catch (...) {}
+        }
+    }
+    auto pass = [&](const char* holderKey, bool inArray, bool fontResources) {
+        std::unordered_map<std::string, QPDFObjectHandle> seen;
+        auto consider = [&](QPDFObjectHandle& owner, const std::string& key, int idx, QPDFObjectHandle v) {
+            if (!v.isDictionary() || v.getObjectID() == 0) return;
+            const std::string kk = dictKey(v);
+            auto it = seen.find(kk);
+            if (it == seen.end()) { seen.emplace(kk, v); return; }
+            if (it->second.getObjectID() == v.getObjectID()) return;
+            if (idx >= 0) owner.setArrayItem(idx, it->second); else owner.replaceKey(key, it->second);
+            ++merged;
+        };
+        for (auto& o : all) {
+            try {
+                visitDicts(o, [&](QPDFObjectHandle& d, const std::string& k) {
+                    if (fontResources) {
+                        if (k != "/Font") return;
+                        auto fd = d.getKey(k);
+                        if (!fd.isDictionary()) return;
+                        for (auto& fk : fd.getKeys()) {
+                            auto fv = fd.getKey(fk);
+                            if (fv.isDictionary() && fv.getKey("/Type").isName() && fv.getKey("/Type").getName() == "/Font") consider(fd, fk, -1, fv);
+                        }
+                    } else if (k == holderKey) {
+                        auto v = d.getKey(k);
+                        if (inArray) { if (v.isArray()) for (int i = 0; i < v.getArrayNItems(); ++i) consider(v, "", i, v.getArrayItem(i)); }
+                        else consider(d, k, -1, v);
+                    }
+                });
+            } catch (...) {}
+        }
+    };
+    // E: forms carry their own direct /Resources and /Group dictionaries (uncompressed in the file): share equal ones as indirect objects
+    {
+        std::unordered_map<std::string, QPDFObjectHandle> shared;
+        for (auto& o : all) {
+            try {
+                if (!o.isStream()) continue;
+                auto d = o.getDict();
+                if (!d.getKey("/Subtype").isName() || d.getKey("/Subtype").getName() != "/Form") continue;
+                for (const char* k : {"/Resources", "/Group"}) {
+                    auto v = d.getKey(k);
+                    if (!v.isDictionary() || v.isIndirect()) continue;
+                    const std::string key = std::string(k) + v.unparse();
+                    auto it = shared.find(key);
+                    if (it == shared.end()) it = shared.emplace(key, pdf.makeIndirectObject(v.shallowCopy())).first;
+                    d.replaceKey(k, it->second);
+                    ++merged;
+                }
+            } catch (...) {}
+        }
+    }
+    pass("/FontDescriptor", false, false);
+    pass("/DescendantFonts", true, false);
+    pass("", false, true);
+    return merged;
+}
+
 #ifdef PDFZ_HARFBUZZ
 // Keep only the glyphs in use.  Glyph ids are retained (the subsetter empties the unused outlines instead of renumbering), so
 // content streams, CIDToGIDMap, widths and encodings stay valid without any change.
@@ -579,6 +766,7 @@ struct FontFile {
     bool bad = false;
     std::vector<QPDFObjectHandle> descriptors;
     std::set<unsigned> simpleCodes;
+    std::map<unsigned, unsigned> expect;   // code -> glyph id in the original font
 };
 
 int subsetFonts(QPDF& pdf, const Scan& S) {
@@ -643,7 +831,7 @@ int subsetFonts(QPDF& pdf, const Scan& S) {
                 hb_ot_font_set_funcs(font);
                 for (unsigned c : F.simpleCodes) {
                     hb_codepoint_t g = 0;
-                    if (hb_font_get_nominal_glyph(font, c, &g) || hb_font_get_nominal_glyph(font, 0xF000 + c, &g)) F.gids.insert(g);
+                    if (hb_font_get_nominal_glyph(font, c, &g) || hb_font_get_nominal_glyph(font, 0xF000 + c, &g)) { F.gids.insert(g); F.expect[c] = g; }
                     else { ok = false; break; }
                 }
                 hb_font_destroy(font);
@@ -655,8 +843,17 @@ int subsetFonts(QPDF& pdf, const Scan& S) {
                     hb_set_add(hb_subset_input_glyph_set(in), 0);
                     for (unsigned g : F.gids) hb_set_add(hb_subset_input_glyph_set(in), g);
                     for (unsigned u : F.unis) hb_set_add(hb_subset_input_unicode_set(in), u);
-                    hb_subset_input_set_flags(in, HB_SUBSET_FLAGS_RETAIN_GIDS | HB_SUBSET_FLAGS_NOTDEF_OUTLINE | HB_SUBSET_FLAGS_PASSTHROUGH_UNRECOGNIZED);
+                    hb_subset_input_set_flags(in, HB_SUBSET_FLAGS_RETAIN_GIDS | HB_SUBSET_FLAGS_NOTDEF_OUTLINE | HB_SUBSET_FLAGS_PASSTHROUGH_UNRECOGNIZED | HB_SUBSET_FLAGS_GLYPH_NAMES);
                     hb_face_t* r = hb_subset_or_fail(face, in);
+                    if (r && !F.simpleCodes.empty()) {   // the subset must still map every code to the same glyph (some cmap flavours are dropped by the subsetter)
+                        hb_font_t* f2 = hb_font_create(r);
+                        hb_ot_font_set_funcs(f2);
+                        for (unsigned c : F.simpleCodes) {
+                            hb_codepoint_t g = 0;
+                            if (!(hb_font_get_nominal_glyph(f2, c, &g) || hb_font_get_nominal_glyph(f2, 0xF000 + c, &g)) || g != F.expect[c]) { hb_face_destroy(r); r = nullptr; break; }
+                        }
+                        hb_font_destroy(f2);
+                    }
                     if (r) {
                         hb_blob_t* rb = hb_face_reference_blob(r);
                         unsigned len = 0; const char* p = hb_blob_get_data(rb, &len);
@@ -797,6 +994,7 @@ Result compress(const fs::path& in, const fs::path& out, const Options& opt) {
                     res.replaceKey("/XObject", xo);
                 }
             } else result = texts[pi];
+            if (opt.relativeOffsets) result = relativize(result, R.relBlocks);
             {
                 QPDFObjectHandle cs = QPDFObjectHandle::newStream(&pdf, result);
                 pages[pi].getObjectHandle().replaceKey("/Contents", cs);
@@ -814,6 +1012,16 @@ Result compress(const fs::path& in, const fs::path& out, const Options& opt) {
 #ifdef PDFZ_HARFBUZZ
         if (opt.subsetFonts && !scan.noFont) R.fontsSubset = subsetFonts(pdf, scan);
 #endif
+        for (auto& o : pdf.getAllObjects()) {   // XMP packets on pages / forms / fonts (tens of KB per page in merged files)
+            try {
+                QPDFObjectHandle d = o.isStream() ? o.getDict() : o;
+                if (!d.isDictionary()) continue;
+                auto m = d.getKey("/Metadata");
+                if (m.isStream() && m.getDict().getKey("/Subtype").isName() && m.getDict().getKey("/Subtype").getName() == "/XML") d.removeKey("/Metadata");
+            } catch (...) {}
+        }
+        if (opt.dropOutputIntent) root.removeKey("/OutputIntents");
+        if (opt.dedupeStreams) R.streamsMerged = mergeFontObjects(pdf);
 
         // ---- stage 4: big raster images
         {
@@ -824,7 +1032,7 @@ Result compress(const fs::path& in, const fs::path& out, const Options& opt) {
                     auto d = im.getDict();
                     if (!d.getKey("/Subtype").isName() || d.getKey("/Subtype").getName() != "/Image") continue;
                     d.removeKey("/Metadata");   // per-image XMP packets (Photoshop/Acrobat), several KB each
-                    if (d.hasKey("/Mask") || d.hasKey("/Decode") || (d.getKey("/ImageMask").isBool() && d.getKey("/ImageMask").getBoolValue())) continue;
+                    if (d.hasKey("/Mask") || (d.hasKey("/Decode") && !(imageFilterIs(d, "/DCTDecode") && d.getKey("/ColorSpace").isName() && d.getKey("/ColorSpace").getName() == "/DeviceCMYK")) || (d.getKey("/ImageMask").isBool() && d.getKey("/ImageMask").getBoolValue())) continue;
                     if (!d.getKey("/BitsPerComponent").isInteger() || d.getKey("/BitsPerComponent").getIntValue() != 8) continue;
                     if (!d.getKey("/ColorSpace").isName()) continue;
                     const std::string cs = d.getKey("/ColorSpace").getName();
@@ -832,7 +1040,27 @@ Result compress(const fs::path& in, const fs::path& out, const Options& opt) {
                     if (!comps) continue;
                     const bool isJpeg = imageFilterIs(d, "/DCTDecode");
                     if (!isJpeg && !imageFilterIs(d, "/FlateDecode") && !d.getKey("/Filter").isNull()) continue;
-                    if (isJpeg && comps == 4) continue;   // CMYK JPEG (Adobe inversion rules): leave alone
+                    if (isJpeg && comps == 4) {   // CMYK JPEG (cover photos): keep CMYK, shrink to the displayed size
+                        if (opt.level == Level::High || !opt.cmykJpeg) continue;
+                        auto raw4 = im.getRawStreamData();
+                        if (!raw4 || raw4->getSize() < 60000) continue;
+                        int mw4 = 0, mh4 = 0;
+                        auto u4 = scan.img.find(ogOf(im));
+                        if (!scan.noResize && u4 != scan.img.end() && u4->second.first > 0 && u4->second.second > 0) {
+                            mw4 = std::max(1, (int)std::ceil(u4->second.first / 72.0 * ip.dpi));
+                            mh4 = std::max(1, (int)std::ceil(u4->second.second / 72.0 * ip.dpi));
+                        }
+                        Jpeg j4;
+                        if (!recodeCmykJpeg(raw4->getBuffer(), raw4->getSize(), mw4, mh4, ip.quality, j4) || j4.bytes.empty()) continue;
+                        if (j4.bytes.size() * 10 > raw4->getSize() * 9) continue;
+                        im.replaceStreamData(std::string(j4.bytes.begin(), j4.bytes.end()), QPDFObjectHandle::newName("/DCTDecode"), QPDFObjectHandle::newNull());
+                        auto n4 = im.getDict();
+                        n4.replaceKey("/Width", QPDFObjectHandle::newInteger(j4.w));
+                        n4.replaceKey("/Height", QPDFObjectHandle::newInteger(j4.h));
+                        n4.removeKey("/DecodeParms");   // /Decode and /ColorSpace stay as they were
+                        ++R.imagesRecoded;
+                        continue;
+                    }
                     const int w = (int)d.getKey("/Width").getIntValue(), h = (int)d.getKey("/Height").getIntValue();
                     auto raw = im.getRawStreamData();
                     if (!raw || raw->getSize() < 60000 || w <= 0 || h <= 0) continue;

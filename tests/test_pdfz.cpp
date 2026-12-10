@@ -198,6 +198,32 @@ int main() {
     r = pdfz::compress(in, out, opt);
     CHECK(r.ok && r.imagesRecoded == 1);
     CHECK(seenMaxW == (int)std::ceil(200.0 / 72 * 300));
+    // ---- 4c. runs of "q 1 0 0 1 x y cm <path> Q" blocks become relative moves; empty blocks vanish; a block that sets colour stays apart
+    {
+        QPDF q; q.emptyPDF();
+        QPDFPageDocumentHelper doc(q);
+        QPDFObjectHandle page = QPDFObjectHandle::parse("<< /Type /Page /MediaBox [0 0 300 300] /Resources << >> >>");
+        page = q.makeIndirectObject(page);
+        std::string c = "0 0 0 rg\n";
+        const char* xs[] = {"10", "20", "30.5"};
+        for (const char* x : xs) c += std::string("q\n1 0 0 1 ") + x + " 50 cm\n0 0 m\n5 0 l\n5 5 l\nh\nf\nQ\n";
+        c += "q\n1 0 0 1 40 50 cm\nQ\n";
+        c += "q\n1 0 0 1 50 50 cm\n1 0 0 rg\n0 0 5 5 re\nf\nQ\n";
+        page.replaceKey("/Contents", QPDFObjectHandle::newStream(&q, c));
+        doc.addPage(QPDFPageObjectHelper(page), false);
+        QPDFWriter w(q, in.string().c_str()); w.write();
+    }
+    opt.level = pdfz::Level::High; opt.recoder = nullptr; opt.dedupe = false;
+    r = pdfz::compress(in, out, opt);
+    CHECK(r.ok && r.relBlocks == 4);
+    {
+        QPDF q; q.processFile(out.string().c_str());
+        const std::string c = pageContent(q, 0);
+        CHECK(c.find("1 0 0 1 10 50 cm") != std::string::npos);
+        CHECK(c.find("1 0 0 1 10 0 cm") != std::string::npos);      // 20 - 10
+        CHECK(c.find("1 0 0 1 10.5 0 cm") != std::string::npos);    // 30.5 - 20
+        CHECK(c.find("1 0 0 1 50 50 cm") != std::string::npos);     // the colour-setting block is not joined
+    }
     // ---- 5. output must not overwrite the input
     r = pdfz::compress(in, in, opt);
     CHECK(!r.ok);

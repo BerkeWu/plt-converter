@@ -31,6 +31,10 @@ struct Options {
     ImageRecoder recoder;       // empty = images are left alone
     bool dedupe = true;
     bool subsetFonts = true;    // keep only the glyphs the document uses in embedded TrueType fonts (lossless; needs HarfBuzz at build time)
+    bool cmykJpeg = true;       // shrink CMYK JPEG photos (needs libjpeg at build time; keeps them CMYK)
+    bool dropOutputIntent = true;   // the embedded CMYK printing profile (~0.5 MB) is not used for drawing
+    bool dedupeStreams = true;      // identical embedded font programs referenced many times are stored once
+    bool relativeOffsets = true;    // runs of 'q 1 0 0 1 x y cm ... Q' blocks become relative moves (same result, compresses far better)
     bool bestDeflate = true;    // Zopfli for the streams we write (when built with it); a few seconds slower per file
     int roundDecimals = -1;     // decimals kept in path coordinates / matrices; -1 = by level (3 for High/Medium, 1 for Low)
 };
@@ -44,6 +48,8 @@ struct Result {
     int sharedShapes = 0;                    // distinct shapes turned into shared forms
     long long shapeUses = 0;                 // places that now refer to them
     int imagesRecoded = 0;
+    long long relBlocks = 0;                 // shape blocks written as relative moves
+    int streamsMerged = 0;                   // duplicate font programs removed
     int fontsSubset = 0;                     // embedded font programs reduced to the glyphs in use
     int pagesNotCulled = 0;                  // pages whose content could not be parsed safely (left unchanged)
     std::vector<std::string> notes;
