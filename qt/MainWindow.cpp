@@ -308,6 +308,12 @@ QWidget* MainWindow::buildTopBar() {
     modeZip_->setToolTip(tr("压缩纸样 PDF 的文件大小（矢量线条不降清晰度）"));
     connect(modeZip_, &QPushButton::clicked, this, [this] { showZip(true); });
     ml->addWidget(modeZip_);
+#ifdef PLT_WITH_P2P
+    modeP2p_ = new QPushButton(tr("PDF 转 PLT"));
+    modeP2p_->setToolTip(tr("把拼接打印用的 PDF 还原成 1:1 的 PLT 纸样"));
+    connect(modeP2p_, &QPushButton::clicked, this, [this] { showPdf2Plt(true); });
+    ml->addWidget(modeP2p_);
+#endif
 #endif
     l->addWidget(mode);
     return top;
@@ -1730,6 +1736,7 @@ WatermarkPanel* MainWindow::watermarkPanel() {
     if (!wmPanel_) {
         wmPanel_ = new WatermarkPanel;
         rootStack_->addWidget(wmPanel_);
+        connect(wmPanel_, &WatermarkPanel::p2pRequested, this, [this] { showPdf2Plt(true); });
         connect(wmPanel_, &WatermarkPanel::leaveRequested, this, [this](bool batch) { showWatermark(false); setBatchMode(batch); });
         // 去水印后的 PLT 直接进入 PLT→PDF：一个文件走单文件流程，多个文件走批量转换
         connect(wmPanel_, &WatermarkPanel::convertRequested, this, [this](const QStringList& plts) {
@@ -1764,6 +1771,7 @@ ZipPanel* MainWindow::zipPanel() {
         connect(zipPanel_, &ZipPanel::leaveRequested, this, [this](int mode) {
             if (mode == 2) { showWatermark(true); return; }
             if (mode == 3) { showStamp(true); return; }
+            if (mode == 5) { showPdf2Plt(true); return; }
             showZip(false);
             setBatchMode(mode == 1);
         });
@@ -1785,4 +1793,32 @@ bool MainWindow::zipVisible() const { return false; }
 void MainWindow::showStamp(bool) {}
 bool MainWindow::stampVisible() const { return false; }
 bool MainWindow::watermarkVisible() const { return false; }
+#endif
+
+#ifdef PLT_WITH_P2P
+#include "Pdf2PltPage.h"
+Pdf2PltPage* MainWindow::pdf2pltPage() {
+    if (!p2pPage_) {
+        p2pPage_ = new Pdf2PltPage;
+        rootStack_->addWidget(p2pPage_);
+        connect(p2pPage_, &Pdf2PltPage::leaveRequested, this, [this](int mode) {
+            if (mode == 2) { showWatermark(true); return; }
+            if (mode == 3) { showStamp(true); return; }
+            if (mode == 4) { showZip(true); return; }
+            showPdf2Plt(false);
+            setBatchMode(false);
+        });
+        connect(p2pPage_, &Pdf2PltPage::convertRequested, this, [this](const QString& plt) { showPdf2Plt(false); setBatchMode(false); loadFile(plt); });
+    }
+    return p2pPage_;
+}
+void MainWindow::showPdf2Plt(bool on) {
+    if (on) rootStack_->setCurrentWidget(pdf2pltPage());
+    else rootStack_->setCurrentIndex(0);
+}
+bool MainWindow::pdf2pltVisible() const { return p2pPage_ && rootStack_->currentWidget() == p2pPage_; }
+#else
+Pdf2PltPage* MainWindow::pdf2pltPage() { return nullptr; }
+void MainWindow::showPdf2Plt(bool) {}
+bool MainWindow::pdf2pltVisible() const { return false; }
 #endif

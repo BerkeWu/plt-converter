@@ -45,7 +45,7 @@ protected:
 signals:
     void done(const QStringList& written);    // after a run (even if some files failed)
     void compareReady();
-    void leaveRequested(int mode);            // 0 单文件, 1 批量转换, 2 水印处理, 3 加水印
+    void leaveRequested(int mode);            // 0 转 PDF, 1 批量转换(已并入 0), 2 水印处理, 3 加水印, 5 PDF 转 PLT
 private:
     void refreshList();
     void startCompare();

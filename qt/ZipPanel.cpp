@@ -93,11 +93,12 @@ ZipPanel::ZipPanel(QWidget* parent) : QWidget(parent) {
         auto* ml = new QHBoxLayout(mode);
         ml->setContentsMargins(3, 3, 3, 3);
         ml->setSpacing(0);
-        const QString names[5] = {tr("单文件"), tr("批量转换"), tr("水印处理"), tr("加水印"), tr("PDF 压缩")};
-        for (int i = 0; i < 5; ++i) {
+        const QString names[6] = {tr("转 PDF"), tr("批量转换"), tr("水印处理"), tr("加水印"), tr("PDF 压缩"), tr("PDF 转 PLT")};
+        for (int i = 0; i < 6; ++i) {
             auto* b = new QPushButton(names[i]);
             if (i == 4) b->setProperty("on", true);
             else connect(b, &QPushButton::clicked, this, [this, i] { emit leaveRequested(i); });
+            if (i == 1) b->hide();   // 入口合并：单文件/批量由添加的文件数自动判断
             ml->addWidget(b);
         }
         tl->addWidget(mode);

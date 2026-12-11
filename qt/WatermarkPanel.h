@@ -91,6 +91,7 @@ signals:
     void leaveRequested(bool batchConversion);              // user switched to 单文件 / 批量转换
     void filesAnalyzed();
     void runFinished();
+    void p2pRequested();
     void convertRequested(const QStringList& pltFiles);     // 去水印后进入 PLT 转 PDF（Ctrl+Enter）
 
 protected:

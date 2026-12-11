@@ -145,15 +145,19 @@ QWidget* WatermarkPanel::buildTop() {
     auto* ml = new QHBoxLayout(mode);
     ml->setContentsMargins(3, 3, 3, 3);
     ml->setSpacing(0);
-    auto* single = new QPushButton(tr("单文件"));
+    auto* single = new QPushButton(tr("转 PDF"));
     auto* batch = new QPushButton(tr("批量转换"));
+    batch->hide();   // 入口合并
     auto* wmBtn = new QPushButton(tr("水印处理"));
+    auto* p2pBtn = new QPushButton(tr("PDF 转 PLT"));
+    connect(p2pBtn, &QPushButton::clicked, this, [this] { emit p2pRequested(); });
     wmBtn->setProperty("on", true);
     connect(single, &QPushButton::clicked, this, [this] { emit leaveRequested(false); });
     connect(batch, &QPushButton::clicked, this, [this] { emit leaveRequested(true); });
     ml->addWidget(single);
     ml->addWidget(batch);
     ml->addWidget(wmBtn);
+    ml->addWidget(p2pBtn);
     l->addWidget(mode);
     return top;
 }

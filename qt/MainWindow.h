@@ -155,6 +155,9 @@ public:
     StampPanel* stampPanel();
     // ---- "PDF 压缩" mode (core/pdfz) ----
     void showZip(bool on);
+    void showPdf2Plt(bool on);
+    bool pdf2pltVisible() const;
+    class Pdf2PltPage* pdf2pltPage();
     bool zipVisible() const;
     ZipPanel* zipPanel();
     bool batchMode() const { return batch_; }
@@ -194,6 +197,8 @@ private:
     QPushButton* modeStamp_ = nullptr;
     ZipPanel* zipPanel_ = nullptr;
     QPushButton* modeZip_ = nullptr;
+    QPushButton* modeP2p_ = nullptr;
+    class Pdf2PltPage* p2pPage_ = nullptr;
     // construction
     QWidget* buildTopBar();
     QWidget* buildImportPanel();
