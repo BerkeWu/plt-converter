@@ -96,6 +96,7 @@ struct BatchUi {
     QProgressBar* scanBar = nullptr;
     // step 2: template extras (inside the layout panel)
     QWidget* optsBox = nullptr;
+    QWidget* fileTagRow = nullptr;
     QComboBox *calibScope = nullptr, *startPos = nullptr, *templates = nullptr;
     ToggleSwitch* fileTag = nullptr;
     QLabel* outDirLbl = nullptr;
@@ -376,6 +377,10 @@ private:
     ToggleSwitch* fileTagSw_ = nullptr;
     ToggleSwitch *strokeNumSw_ = nullptr, *shuffleSw_ = nullptr;
     QWidget* fileTagRow_ = nullptr;
+    QDialog* advDlg_ = nullptr;
+    QVBoxLayout* advL_ = nullptr;
+    QPushButton* advBtn_ = nullptr;
+    QLabel* advSummary_ = nullptr;
     QDoubleSpinBox *marginSpin_ = nullptr, *lineWidthSpin_ = nullptr, *calibSpin_ = nullptr, *xSpin_ = nullptr, *ySpin_ = nullptr;
     ToggleSwitch *singleSw_ = nullptr, *pageNoSw_ = nullptr, *calibSw_ = nullptr, *overviewSw_ = nullptr, *alignSw_ = nullptr, *blankSw_ = nullptr, *vectorSw_ = nullptr;
     QLabel* colorNote_ = nullptr;

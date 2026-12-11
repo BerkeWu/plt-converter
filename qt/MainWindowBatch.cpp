@@ -516,7 +516,8 @@ QWidget* MainWindow::buildBatchOptsBox() {
     frl->setContentsMargins(0, 0, 0, 0);
     frl->addWidget(fl, 1);
     frl->addWidget(bu_.fileTag);
-    l->addWidget(frow);
+    bu_.fileTagRow = frow;                              // lives in the 高级设置 dialog, right under the single-file switch
+    advL_->insertWidget(advL_->indexOf(fileTagRow_) + 1, frow);
     bu_.startPos = new QComboBox;
     bu_.startPos->addItems({tr("初始位置：左上对齐"), tr("初始位置：自动优化位置")});
     l->addWidget(bu_.startPos);
@@ -780,7 +781,7 @@ void MainWindow::batchChrome() {
         if (b3) lay->insertWidget(1, sideHolder_, 1); else lay->addWidget(sideHolder_);
         sideHolder_->show();
     }
-    sideHolder_->setProperty("right", b3);
+    sideHolder_->setProperty("right", true);
     sideHolder_->style()->unpolish(sideHolder_);
     sideHolder_->style()->polish(sideHolder_);
     // wording of the layout panel's buttons

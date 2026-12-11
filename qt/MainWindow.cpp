@@ -33,6 +33,7 @@
 #include <QSpinBox>
 #include <QTreeWidget>
 #include <QScrollArea>
+#include <QDialog>
 #include <QSettings>
 #include <QShortcut>
 #include <QThread>
@@ -212,12 +213,12 @@ MainWindow::MainWindow() {
     lh->setContentsMargins(0, 0, 0, 0);
     lh->addWidget(sideHolder_);
     main->addWidget(buildBatchQueueBox());
-    main->addWidget(bu_.leftHost);
     centerStack_ = new QStackedWidget;
     centerStack_->addWidget(buildCanvasPage());
     centerStack_->addWidget(buildPreviewPage());
     centerStack_->addWidget(buildBatchTablePage());
     main->addWidget(centerStack_, 1);
+    main->addWidget(bu_.leftHost);            // parameter column: always on the right of the canvas
     main->addWidget(buildBatchRightHost());
     root->addLayout(main, 1);
     root->addWidget(buildBatchBottomBar());
@@ -485,6 +486,16 @@ QWidget* MainWindow::buildLayoutPanel() {
         l->addWidget(rowOf(lb, sw));
         connect(sw, &QAbstractButton::toggled, this, [this, setter](bool on) { edit([&](State& s) { setter(s, on); }); });
     };
+    // 高级设置 dialog: the rarely-changed switches live in here; the widgets are the same members as before, so every
+    // existing sync / test path keeps working whether or not the dialog is open.
+    QVBoxLayout* const mainL = l;
+    advDlg_ = new QDialog(this);
+    advDlg_->setWindowTitle(tr("高级设置"));
+    advDlg_->setMinimumWidth(480);
+    advL_ = new QVBoxLayout(advDlg_);
+    advL_->setContentsMargins(20, 18, 20, 16);
+    advL_->setSpacing(11);
+    l = advL_;
     addSwitch(tr("单页输出"), singleSw_, [](State& s, bool v) { s.singlePage = v; s.offX = s.offY = 0; });
     l->addWidget(noteLabel(tr("开启后整个图形输出为一页（页面 = 图形 + 2×边距），纸张与方向置灰；不输出页码、重叠区和对位标记。")));
     addSwitch(tr("页码与标识"), pageNoSw_, [](State& s, bool v) { s.pageNumbers = v; });
@@ -522,6 +533,7 @@ QWidget* MainWindow::buildLayoutPanel() {
         edit([c](State& s) { s.alignColor = c; });
     });
 
+    l = mainL;
     // line colour
     l->addWidget(sectionLabel(tr("纸样线条颜色")));
     auto* sw = new QWidget;
@@ -551,6 +563,7 @@ QWidget* MainWindow::buildLayoutPanel() {
     });
     colorNote_ = noteLabel();
     l->addWidget(colorNote_);
+    l = advL_;
     lineWidthSpin_ = clickSpin(0.05, 2.0, 0.05, 2, " mm");
     l->addWidget(rowOf(sectionLabel(tr("线宽")), lineWidthSpin_));
     connect(lineWidthSpin_, &QDoubleSpinBox::valueChanged, this, [this](double v) { edit([v](State& s) { s.lineWidth = v; }, "lw"); });
@@ -559,11 +572,40 @@ QWidget* MainWindow::buildLayoutPanel() {
     calibSpin_ = clickSpin(1, 20, 0.5, 1, " cm");
     l->addWidget(rowOf(noteLabel(tr("校准框边长（默认 5 cm）")), calibSpin_));
     connect(calibSpin_, &QDoubleSpinBox::valueChanged, this, [this](double v) { edit([v](State& s) { s.calibCm = v; }, "calib"); });
+    {
+        advL_->addStretch(1);
+        auto* ab = new QWidget;
+        auto* abl = new QHBoxLayout(ab);
+        abl->setContentsMargins(0, 0, 0, 0);
+        auto* reset = plainButton(tr("恢复默认"));
+        auto* done = primaryButton(tr("完成"));
+        abl->addStretch(1);
+        abl->addWidget(reset);
+        abl->addWidget(done);
+        advL_->addWidget(ab);
+        connect(done, &QPushButton::clicked, advDlg_, &QDialog::accept);
+        connect(reset, &QPushButton::clicked, this, [this] {
+            const State d;
+            edit([&](State& s) { s.singlePage = d.singlePage; s.pageNumbers = d.pageNumbers; s.strokeNumbers = d.strokeNumbers; s.shuffle = d.shuffle;
+                                 s.fileTag = d.fileTag; s.alignMarks = d.alignMarks; s.alignColor = d.alignColor; s.lineWidth = d.lineWidth;
+                                 s.calibBox = d.calibBox; s.calibCm = d.calibCm; if (d.singlePage != s_.singlePage) s.offX = s.offY = 0; });
+            opts_.fileTag = false;
+            syncUi();
+        });
+    }
+    l = mainL;
     addSwitch(tr("添加拼接效果图（PDF 最后一页）"), overviewSw_, [](State& s, bool v) { s.overview = v; });
     addSwitch(tr("输出空白页"), blankSw_, [](State& s, bool v) { s.keepBlank = v; });
     l->addWidget(noteLabel(tr("纸样最外圈（不与其他页拼接的一侧）始终不依赖蓝线外的安全区，打印机自身的不可打印边距不会丢内容；分页数会相应保证这一点，没有关闭入口。")));
     addSwitch(tr("导出矢量 PDF（高级）"), vectorSw_, [](State& s, bool v) { s.vectorExport = v; });
-    l->addWidget(noteLabel(tr("默认关闭：导出按 300dpi 栅格化，打印、手工裁剪清晰度不受影响，但无法被逆向转回可编辑的矢量纸样。仅绘图仪直连打印、需要真矢量路径时才打开。")));
+    l->addWidget(noteLabel(tr("默认开启：导出为矢量路径，可无限放大且能被转回可编辑的纸样。关闭后按 300dpi 栅格化，打印和手工裁剪清晰度不受影响，但无法逆向转回矢量纸样。")));
+
+    advBtn_ = plainButton(tr("高级设置…"));
+    advBtn_->setToolTip(tr("单页输出、页码与标识、页码旁附加文件名、拼接对位标记、线宽、校准框"));
+    connect(advBtn_, &QPushButton::clicked, this, [this] { advDlg_->exec(); syncUi(); });
+    l->addWidget(advBtn_);
+    advSummary_ = noteLabel();
+    l->addWidget(advSummary_);
 
     marginSlider_ = new NoWheelSlider(Qt::Horizontal);
     marginSlider_->setRange(0, 30);
@@ -853,7 +895,8 @@ QWidget#top { background:#fff; border-bottom:1px solid #DDE3E3; }
 QLabel#logo { font-weight:700; color:#0B7A70; font-size:15px; }
 QPushButton#stepBtn { border:0; padding:6px 16px; border-radius:16px; color:#556666; background:transparent; }
 QPushButton#stepBtn[state="on"] { background:#0B7A70; color:#fff; font-weight:600; }
-QPushButton#stepBtn[state="ok"] { color:#0B7A70; }
+QPushButton#stepBtn[state="ok"] { color:#0B5F57; background:#E6F3F1; border:1px solid #0B7A70; }
+QPushButton#stepBtn[state="ok"]:hover { background:#CFE8E4; }
 QFrame#mode { background:#E4ECEB; border-radius:8px; }
 QFrame#mode QPushButton { border:0; padding:5px 12px; border-radius:6px; color:#556666; background:transparent; }
 QFrame#mode QPushButton[on="true"] { background:#fff; color:#1F2A2A; font-weight:600; }
@@ -1073,6 +1116,20 @@ void MainWindow::syncUi() {
     setSw(alignSw_, s_.alignMarks); alignSw_->setEnabled(!single);
     setSw(fileTagSw_, s_.fileTag); fileTagSw_->setEnabled(!single);
     fileTagRow_->setVisible(!batch_);
+    if (bu_.fileTagRow) bu_.fileTagRow->setVisible(batch_);
+    {
+        const State d;
+        QStringList ch;
+        if (s_.singlePage != d.singlePage) ch << tr("单页输出");
+        if (s_.pageNumbers != d.pageNumbers) ch << tr("页码与标识关");
+        if (s_.strokeNumbers != d.strokeNumbers) ch << tr("页码非线条");
+        if (s_.shuffle != d.shuffle) ch << tr("不打乱页序");
+        if (s_.alignMarks != d.alignMarks) ch << tr("无对位标记");
+        if (s_.calibBox != d.calibBox) ch << tr("无校准框");
+        if (s_.lineWidth != d.lineWidth) ch << tr("线宽 %1 mm").arg(s_.lineWidth);
+        if (s_.fileTag != d.fileTag || (batch_ && opts_.fileTag)) ch << tr("页码旁附文件名");
+        advSummary_->setText(ch.isEmpty() ? tr("当前均为默认设置") : tr("已修改：") + ch.join(tr("、")));
+    }
     {
         int idx = 5;
         for (int i = 0; i < 5; ++i) if (s_.alignColor == kAlignPresets[i]) idx = i;
