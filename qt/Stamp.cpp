@@ -414,8 +414,8 @@ StampPanel::StampPanel(QWidget* parent) : QWidget(parent) {
     left->addWidget(list_, 1);
     auto* fileBtns = new QHBoxLayout;
     addBtn_ = new QPushButton(tr("添加文件…"));
-    removeBtn_ = new QPushButton(tr("移除选中"));
-    clearBtn_ = new QPushButton(tr("清空"));
+    removeBtn_ = new QPushButton(tr("删除选中"));
+    clearBtn_ = new QPushButton(tr("清空队列"));
     fileBtns->addWidget(addBtn_); fileBtns->addWidget(removeBtn_); fileBtns->addWidget(clearBtn_); fileBtns->addStretch(1);
     left->addLayout(fileBtns);
     progress_ = new QProgressBar; progress_->setVisible(false);

@@ -164,20 +164,6 @@ QWidget* WatermarkPanel::buildBottom() {
     bar->setFixedHeight(60);
     auto* l = new QHBoxLayout(bar);
     l->setContentsMargins(24, 0, 24, 0);
-    clear_ = mkBtn(tr("清除队列"));
-    clear_->setToolTip(tr("移除所有文件和已设置的配方，重新开始（不会删除磁盘上的任何文件）"));
-    connect(clear_, &QPushButton::clicked, this, [this] {
-        if (running_ || pendingAnalysis_ > 0) return;
-        bool hasRecipe = false;
-        for (auto& r : recipes_) if (recipeHasContent(r)) hasRecipe = true;
-        if (!silent_) {
-            const QString msg = hasRecipe ? tr("清除队列中的 %1 个文件？\n已设置的配方也会一并清除。磁盘上的文件不受影响。").arg(files_.size())
-                                          : tr("清除队列中的 %1 个文件？磁盘上的文件不受影响。").arg(files_.size());
-            if (QMessageBox::question(this, tr("清除队列"), msg, QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
-        }
-        clearQueue();
-    });
-    l->addWidget(clear_);
     info_ = new QLabel;
     l->addWidget(info_, 1);
     back_ = mkBtn(tr("← 上一步"));
@@ -209,8 +195,8 @@ QWidget* WatermarkPanel::buildAddPage() {
     auto* zt = new QLabel(tr("<b style='font-size:15px'>把同一类水印的多个 PDF 拖到这里</b><br><span style='color:#556666'>也可以拖入整个文件夹 · 一次最多 %1 个 · 文件只在本机处理，原件不会被改动</span>").arg(wm::kMaxBatchFiles));
     zt->setTextFormat(Qt::RichText);
     zl->addWidget(zt, 1);
-    auto* addF = mkBtn(tr("选择文件…"));
-    auto* addD = mkBtn(tr("选择文件夹…"));
+    auto* addF = mkBtn(tr("添加文件…"));
+    auto* addD = mkBtn(tr("添加文件夹…"));
     connect(addF, &QPushButton::clicked, this, [this] {
         const QStringList f = QFileDialog::getOpenFileNames(this, tr("选择 PDF"), QString(), tr("PDF (*.pdf)"));
         if (!f.isEmpty()) addFiles(f);
@@ -236,6 +222,36 @@ QWidget* WatermarkPanel::buildAddPage() {
         if (i >= 0 && i < files_.size()) { files_[i].selected = it->checkState() == Qt::Checked; syncChrome(); }
     });
     left->addWidget(table_, 1);
+    clear_ = mkBtn(tr("清空队列"));
+    clear_->setToolTip(tr("只清空文件列表（配方随文件组一并清除）（不会删除磁盘上的任何文件）"));
+    connect(clear_, &QPushButton::clicked, this, [this] {
+        if (running_ || pendingAnalysis_ > 0) return;
+        bool hasRecipe = false;
+        for (auto& r : recipes_) if (recipeHasContent(r)) hasRecipe = true;
+        if (!silent_) {
+            const QString msg = hasRecipe ? tr("清空队列中的 %1 个文件？\n已设置的配方也会一并清除。磁盘上的文件不受影响。").arg(files_.size())
+                                          : tr("清空队列中的 %1 个文件？磁盘上的文件不受影响。").arg(files_.size());
+            if (QMessageBox::question(this, tr("清空队列"), msg, QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
+        }
+        clearQueue();
+    });
+    auto* delSel = mkBtn(tr("删除选中"));
+    delSel->setToolTip(tr("从队列里删除在表格中选中的文件（不会删除磁盘上的文件）；删除后剩余文件会重新分析分组"));
+    connect(delSel, &QPushButton::clicked, this, [this] {
+        if (running_ || pendingAnalysis_ > 0) return;
+        QSet<int> rows;
+        for (const auto& r : table_->selectionModel()->selectedRows()) rows.insert(r.row());
+        if (rows.isEmpty()) return;
+        QStringList keep;
+        for (int i = 0; i < files_.size(); ++i) if (!rows.contains(i)) keep << files_[i].path;
+        clearQueue();
+        if (!keep.isEmpty()) addFiles(keep);
+    });
+    auto* qrow = new QHBoxLayout;
+    qrow->addWidget(delSel);
+    qrow->addWidget(clear_);
+    qrow->addStretch(1);
+    left->addLayout(qrow);
     limitNote_ = note({});
     left->addWidget(limitNote_);
     h->addLayout(left, 1);

@@ -125,8 +125,8 @@ ZipPanel::ZipPanel(QWidget* parent) : QWidget(parent) {
     auto* fb = new QHBoxLayout;
     addBtn_ = new QPushButton(tr("添加文件…"));
     addDirBtn_ = new QPushButton(tr("添加文件夹…"));
-    removeBtn_ = new QPushButton(tr("移除选中"));
-    clearBtn_ = new QPushButton(tr("清空"));
+    removeBtn_ = new QPushButton(tr("删除选中"));
+    clearBtn_ = new QPushButton(tr("清空队列"));
     for (auto* b : {addBtn_, addDirBtn_, removeBtn_, clearBtn_}) fb->addWidget(b);
     fb->addStretch(1);
     left->addLayout(fb);
