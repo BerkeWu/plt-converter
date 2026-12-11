@@ -32,6 +32,7 @@ public:
     int rows() const;
     int cols() const;
     bool labelled() const { return plan_.has_value(); }
+    bool fromTable() const { return fromTable_; }
     QString generate(const QString& outPath);   // synchronous: layout -> PLT file (tests / demos); returns "" on failure
     double resultWidthMm() const { return res_ ? res_->widthMm : 0; }
     double resultHeightMm() const { return res_ ? res_->heightMm : 0; }
@@ -53,9 +54,11 @@ private:
         std::shared_ptr<p2p::PreppedSet> set;
         std::shared_ptr<p2p::Layout> layout;
         QString err;
+        bool fromTable = false; double tableInset = -1;
     };
     struct Cfg { int rows = 1, cols = 1; QString skip; bool colMajor = true; int ovMode = 0; double ovH = 0, ovV = 0; bool keepOuter = true, keepAll = false; };
     void goStep(int s);
+    void restoreAuto();
     void buildCells();
     void cfgFromUi();
     void onLoaded();
@@ -72,6 +75,7 @@ private:
     QPushButton* stepBtn_[3];
     QLabel *fileLabel_, *infoLabel_, *busyLabel_, *autoLabel_, *noteLabel_, *sizeLabel_, *outLabel_;
     QProgressBar* bar_;
+    QPushButton *byColBtn_ = nullptr, *byRowBtn_ = nullptr, *ovChip_[5] = {}, *restoreBtn_ = nullptr;
     QPushButton *pickBtn_, *nextBtn_, *saveBtn_, *openBtn_, *toPdfBtn_;
     QSpinBox *rowsSp_, *colsSp_;
     QLineEdit* skipEd_;
@@ -92,7 +96,8 @@ private:
     std::vector<int> autoCells_;
     p2p::Hyp autoHyp_;
     QString autoSkip_;
-    bool ready_ = false, busy_ = false, building_ = false;
+    bool ready_ = false, busy_ = false, building_ = false, fromTable_ = false;
+    double tableInsetMm_ = -1;
     QFutureWatcher<Load*> loadWatch_;
     QFutureWatcher<p2p::Result*> prevWatch_;
 };

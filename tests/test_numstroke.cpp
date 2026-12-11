@@ -34,6 +34,12 @@ int main(int argc, char** argv) {
         CHECK(layouttable::decode(t, d) && d.size() == 3 && d[1].row == 3 && d[1].col == 7 && d[0].row == layouttable::kOverview, "table round trip");
         std::string bad = t; bad[12] = bad[12] == 'A' ? 'B' : 'A';
         CHECK(!layouttable::decode(bad, d), "corrupted table rejected");
+        {
+            double ins = 0; std::vector<layouttable::Entry> d2;
+            const std::string t2 = layouttable::encode(e, 0xfedcba0987654321ull, 7.5);
+            CHECK(layouttable::decode(t2, d2, &ins) && d2.size() == e.size() && std::abs(ins - 7.5) < 0.05, "HYL2 round trip carries the inset");
+            CHECK(layouttable::decode(t, d2, &ins) && ins < 0, "HYL1 still readable (no inset)");
+        }
     }
     CHECK(numglyph::canDraw("12-34") && !numglyph::canDraw("1a"), "glyph coverage");
     auto plText = mk(false, false), plStroke = mk(true, false), plShuf = mk(true, true);
@@ -58,10 +64,10 @@ int main(int argc, char** argv) {
         CHECK(tab[0].row == layouttable::kOverview, "overview first");
         std::set<std::pair<int, int>> a, b;
         for (const auto& pg : plShuf.pages) a.insert(pg.overview ? std::pair{-1, -1} : std::pair{pg.row, pg.col});
-        for (const auto& e : tab) b.insert(e.row == layouttable::kOverview ? std::pair{-1, -1} : std::pair{int(e.row), int(e.col)});
+        for (const auto& e : tab) b.insert(e.row == layouttable::kOverview ? std::pair{-1, -1} : std::pair{int(e.row) - 1, int(e.col) - 1});
         CHECK(a == b, "table is a permutation of the plan's pages");
         bool same = true;
-        for (int i = 1; i < n; ++i) if (tab[i].row != plShuf.pages[i].row || tab[i].col != plShuf.pages[i].col) same = false;
+        for (int i = 1; i < n; ++i) if (tab[i].row != plShuf.pages[i].row + 1 || tab[i].col != plShuf.pages[i].col + 1) same = false;
         CHECK(n < 4 || !same, "order was actually shuffled");
     }
     std::string t2;

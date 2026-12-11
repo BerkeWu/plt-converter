@@ -33,6 +33,10 @@
 #include <QtConcurrent>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#ifdef PLT_WITH_WM
+#include "pdfz/layouttable.h"
+#endif
 
 // ---------------------------------------------------------------------------- result preview (lines, y down)
 class PlotView : public QWidget {
@@ -137,20 +141,42 @@ QWidget* Pdf2PltPage::buildGrid() {
     l->addWidget(lb(tr("跳过的页（封面 / 总览等）")));
     skipEd_ = new QLineEdit; skipEd_->setToolTip(tr("例如 1,12 或 1-2，页码从 1 开始；不参与拼接")); l->addWidget(skipEd_);
     l->addWidget(lb(tr("排列顺序")));
-    orderCb_ = new QComboBox; orderCb_->addItems({tr("先排列（自上而下，再向右）"), tr("先排行（自左向右，再向下）")}); l->addWidget(orderCb_);
+    orderCb_ = new QComboBox; orderCb_->addItems({tr("先排列（自上而下，再向右）"), tr("先排行（自左向右，再向下）")}); orderCb_->hide();
+    {
+        auto* row = new QWidget; auto* rl = new QHBoxLayout(row); rl->setContentsMargins(0, 0, 0, 0); rl->setSpacing(6);
+        byColBtn_ = btn(tr("按列排")); byRowBtn_ = btn(tr("按行排"));
+        byColBtn_->setToolTip(tr("先排列：自上而下排完一列，再向右排下一列")); byRowBtn_->setToolTip(tr("先排行：自左向右排完一行，再向下排下一行"));
+        for (auto* b : {byColBtn_, byRowBtn_}) { b->setCheckable(true); rl->addWidget(b, 1); }
+        connect(byColBtn_, &QPushButton::clicked, this, [this] { orderCb_->setCurrentIndex(0); });
+        connect(byRowBtn_, &QPushButton::clicked, this, [this] { orderCb_->setCurrentIndex(1); });
+        connect(orderCb_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int i) { byColBtn_->setChecked(i == 0); byRowBtn_->setChecked(i == 1); });
+        byColBtn_->setChecked(true);
+        l->addWidget(orderCb_); l->addWidget(row);
+    }
     l->addWidget(lb(tr("页面重叠")));
-    ovCb_ = new QComboBox; ovCb_->addItems({tr("自动识别"), tr("0 mm（不重叠）"), tr("5 mm"), tr("10 mm"), tr("自定义…")}); l->addWidget(ovCb_);
+    ovCb_ = new QComboBox; ovCb_->addItems({tr("自动识别"), tr("0 mm（不重叠）"), tr("5 mm"), tr("10 mm"), tr("自定义…")}); ovCb_->hide(); l->addWidget(ovCb_);
+    {
+        auto* row = new QWidget; auto* rl = new QHBoxLayout(row); rl->setContentsMargins(0, 0, 0, 0); rl->setSpacing(4);
+        const QString cn[5] = {tr("自动"), tr("0"), tr("5"), tr("10"), tr("自定义")};
+        for (int i = 0; i < 5; ++i) {
+            auto* b = btn(cn[i]); b->setCheckable(true); b->setProperty("chip", true); ovChip_[i] = b; rl->addWidget(b, 1);
+            connect(b, &QPushButton::clicked, this, [this, i] { ovCb_->setCurrentIndex(i); });
+        }
+        ovChip_[0]->setChecked(true);
+        connect(ovCb_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int i) { for (int k = 0; k < 5; ++k) ovChip_[k]->setChecked(k == i); });
+        l->addWidget(row);
+    }
     auto* ov = new QWidget; auto* ovl = new QHBoxLayout(ov); ovl->setContentsMargins(0, 0, 0, 0);
     ovHSp_ = new QDoubleSpinBox; ovVSp_ = new QDoubleSpinBox; for (auto* s : {ovHSp_, ovVSp_}) { s->setRange(0, 80); s->setDecimals(1); s->setSuffix(" mm"); }
     ovHSp_->setPrefix(tr("横 ")); ovVSp_->setPrefix(tr("纵 ")); ovl->addWidget(ovHSp_); ovl->addWidget(ovVSp_); l->addWidget(ov);
     keepOuterCb_ = new QCheckBox(tr("保留最外圈边距")); keepOuterCb_->setChecked(true); l->addWidget(keepOuterCb_);
     keepAllCb_ = new QCheckBox(tr("保留页面全部内容")); keepAllCb_->setToolTip(tr("不清除页码、边框、测试框等页面附加内容")); l->addWidget(keepAllCb_);
     noteLabel_ = note(); l->addWidget(noteLabel_); l->addStretch(1);
+    restoreBtn_ = btn(tr("恢复自动排版")); restoreBtn_->setToolTip(tr("放弃手动修改，回到自动识别的行列、跳过页和重叠")); connect(restoreBtn_, &QPushButton::clicked, this, &Pdf2PltPage::restoreAuto); l->addWidget(restoreBtn_);
     auto* again = btn(tr("重新选择 PDF")); connect(again, &QPushButton::clicked, this, [this] { reset(); }); l->addWidget(again);
     nextBtn_ = pri(tr("下一步：拼合并预览")); connect(nextBtn_, &QPushButton::clicked, this, &Pdf2PltPage::makePreview); l->addWidget(nextBtn_);
-    h->addWidget(side);
     auto* sc = new QScrollArea; sc->setWidgetResizable(true); sc->setFrameShape(QFrame::NoFrame);
-    gridHost_ = new QWidget; grid_ = new QGridLayout(gridHost_); grid_->setSpacing(6); grid_->setAlignment(Qt::AlignTop | Qt::AlignLeft); sc->setWidget(gridHost_); h->addWidget(sc, 1);
+    gridHost_ = new QWidget; grid_ = new QGridLayout(gridHost_); grid_->setSpacing(6); grid_->setAlignment(Qt::AlignTop | Qt::AlignLeft); sc->setWidget(gridHost_); h->addWidget(sc, 1); h->addWidget(side);
     auto changed = [this] { if (!building_) { ovHSp_->setEnabled(ovCb_->currentIndex() == 4); ovVSp_->setEnabled(ovCb_->currentIndex() == 4); buildCells(); } };
     connect(rowsSp_, qOverload<int>(&QSpinBox::valueChanged), this, changed); connect(colsSp_, qOverload<int>(&QSpinBox::valueChanged), this, changed);
     connect(skipEd_, &QLineEdit::editingFinished, this, changed); connect(orderCb_, qOverload<int>(&QComboBox::currentIndexChanged), this, changed);
@@ -177,7 +203,7 @@ QWidget* Pdf2PltPage::buildExport() {
     l->addStretch(1);
     auto* bk = btn(tr("← 返回拼接核对")); connect(bk, &QPushButton::clicked, this, [this] { goStep(1); }); l->addWidget(bk);
     auto* nw = btn(tr("再转换一个 PDF")); connect(nw, &QPushButton::clicked, this, [this] { reset(); }); l->addWidget(nw);
-    h->addWidget(side); plot_ = new PlotView; h->addWidget(plot_, 1);
+    plot_ = new PlotView; h->addWidget(plot_, 1); h->addWidget(side);
     return w;
 }
 
@@ -192,6 +218,7 @@ int Pdf2PltPage::cols() const { return colsSp_->value(); }
 
 void Pdf2PltPage::reset() {
     loadWatch_.waitForFinished(); prevWatch_.waitForFinished();
+    fromTable_ = false; tableInsetMm_ = -1;
     pages_.clear(); plan_.reset(); set_.reset(); layout_.reset(); res_.reset(); path_.clear(); lastOut_.clear(); ready_ = false;
     building_ = true; rowsSp_->setValue(1); colsSp_->setValue(1); skipEd_->clear(); orderCb_->setCurrentIndex(0); ovCb_->setCurrentIndex(0); ovHSp_->setValue(0); ovVSp_->setValue(0); keepOuterCb_->setChecked(true); keepAllCb_->setChecked(false); building_ = false;
     fileLabel_->clear(); infoLabel_->clear(); busyLabel_->clear(); bar_->hide(); pickBtn_->setEnabled(true); openBtn_->setEnabled(false); toPdfBtn_->setEnabled(false);
@@ -213,7 +240,29 @@ void Pdf2PltPage::loadPdf(const QString& path) {
     loadWatch_.setFuture(QtConcurrent::run([path]() -> Load* {
         auto* L = new Load;
         if (!p2p::renderPdf(path, L->pages, &L->err)) return L;
-        L->plan = p2p::planFromLabels(L->pages);
+#ifdef PLT_WITH_WM
+        // 1) the layout table the exporter hides in the PDF (/HYLayout, HYL1/HYL2): exact grid, overview page, sheet inset
+        {
+            std::string txt; std::vector<layouttable::Entry> tab; double inset = -1;
+            if (layouttable::read(path.toStdString(), txt) && layouttable::decode(txt, tab, &inset) && tab.size() == L->pages.size()) {
+                int R = 0, C = 0;
+                for (const auto& e : tab) if (e.row != layouttable::kOverview && e.row > 0 && e.col > 0) { R = std::max<int>(R, e.row); C = std::max<int>(C, e.col); }
+                if (R > 0 && C > 0 && R * C <= 3600) {
+                    p2p::LabelPlan lp; lp.rows = R; lp.cols = C;
+                    lp.cells.assign(R, std::vector<int>(C, -1));
+                    bool bad = false;
+                    for (int i = 0; i < int(tab.size()); i++) {
+                        const auto& e = tab[i];
+                        if (e.row == layouttable::kOverview) { lp.excluded.push_back(i); continue; }
+                        if (e.row < 1 || e.col < 1 || e.row > R || e.col > C || lp.cells[e.row - 1][e.col - 1] >= 0) { bad = true; break; }
+                        lp.keep.push_back(i); lp.cells[e.row - 1][e.col - 1] = int(lp.keep.size()) - 1;
+                    }
+                    if (!bad) { for (auto& row : lp.cells) for (int k : row) if (k < 0) lp.padded++; L->plan = lp; L->tableInset = inset; L->fromTable = true; }
+                }
+            }
+        }
+#endif
+        if (!L->plan) L->plan = p2p::planFromLabels(L->pages);
         std::vector<const p2p::PageImage*> ptrs;
         if (L->plan) for (int i : L->plan->keep) ptrs.push_back(&L->pages[i]); else for (auto& p : L->pages) ptrs.push_back(&p);
         L->set = std::make_shared<p2p::PreppedSet>(p2p::prepare(ptrs));
@@ -226,15 +275,17 @@ void Pdf2PltPage::loadPdf(const QString& path) {
 void Pdf2PltPage::onLoaded() {
     std::unique_ptr<Load> L(loadWatch_.result()); setBusy(false);
     if (!L || !L->err.isEmpty() || L->pages.empty() || !L->set) { infoLabel_->setText(L && !L->err.isEmpty() ? L->err : tr("无法读取这个 PDF")); emit recognitionFinished(false); return; }
-    pages_ = std::move(L->pages); plan_ = L->plan; set_ = L->set; layout_ = L->layout;
+    pages_ = std::move(L->pages); plan_ = L->plan; set_ = L->set; layout_ = L->layout; fromTable_ = L->fromTable; tableInsetMm_ = L->tableInset;
     // the prepared set points into pages_ (std::vector move keeps the buffer, so the PageImage addresses stay valid)
     const int n = int(pages_.size()); const double mm = pages_[0].dpi / 25.4; building_ = true;
     if (plan_) {
         rowsSp_->setValue(plan_->rows); colsSp_->setValue(plan_->cols);
         QStringList sk; for (int i : plan_->excluded) sk << QString::number(i + 1); skipEd_->setText(sk.join(","));
-        autoLabel_->setText(tr("已按页面上的“行-列”编号识别：%1 行 × %2 列，系统补齐 %3 张空白页。").arg(plan_->rows).arg(plan_->cols).arg(plan_->padded));
-        ovHSp_->setValue(std::round(layout_->overlapPx.H / mm * 10) / 10); ovVSp_->setValue(std::round(layout_->overlapPx.V / mm * 10) / 10);
-        for (QWidget* w : QList<QWidget*>{rowsSp_, colsSp_, skipEd_, orderCb_}) w->setEnabled(false);
+        autoLabel_->setText(tr("%4：%1 行 × %2 列，系统补齐 %3 张空白页。").arg(plan_->rows).arg(plan_->cols).arg(plan_->padded).arg(fromTable_ ? tr("已按 PDF 内置的页序对照表还原") : tr("已按页面上的“行-列”编号识别")));
+        if (fromTable_ && tableInsetMm_ >= 0) { ovHSp_->setValue(std::round(tableInsetMm_ * 20) / 10); ovVSp_->setValue(std::round(tableInsetMm_ * 20) / 10); }
+        else { ovHSp_->setValue(std::round(layout_->overlapPx.H / mm * 10) / 10); ovVSp_->setValue(std::round(layout_->overlapPx.V / mm * 10) / 10); }
+        for (QWidget* w : QList<QWidget*>{rowsSp_, colsSp_, skipEd_, orderCb_, byColBtn_, byRowBtn_}) w->setEnabled(false);
+        restoreBtn_->setEnabled(false);
     } else {
         autoHyp_ = layout_->best; rowsSp_->setValue(autoHyp_.rows); colsSp_->setValue(autoHyp_.cols); orderCb_->setCurrentIndex(autoHyp_.colMajor ? 0 : 1);
         QStringList sk; for (int i = 1; i <= autoHyp_.lead; i++) sk << QString::number(i); for (int i = 0; i < autoHyp_.trail; i++) sk << QString::number(n - i);
@@ -242,7 +293,7 @@ void Pdf2PltPage::onLoaded() {
         ovHSp_->setValue(std::round(layout_->overlapPx.H / mm * 10) / 10); ovVSp_->setValue(std::round(layout_->overlapPx.V / mm * 10) / 10);
         autoLabel_->setText(layout_->ok ? tr("已自动识别：%1 行 × %2 列，把握 %3%。").arg(autoHyp_.rows).arg(autoHyp_.cols).arg(int(layout_->confidence * 100))
                                         : tr("没有找到可靠的拼接关系（把握 %1%）。请核对下面的行列、跳过页和排列顺序，必要时手动修改。").arg(int(layout_->confidence * 100)));
-        for (QWidget* w : QList<QWidget*>{rowsSp_, colsSp_, skipEd_, orderCb_}) w->setEnabled(true);
+        for (QWidget* w : QList<QWidget*>{rowsSp_, colsSp_, skipEd_, orderCb_, byColBtn_, byRowBtn_}) w->setEnabled(true);
     }
     ovCb_->setCurrentIndex(0); ovHSp_->setEnabled(false); ovVSp_->setEnabled(false);
     noteLabel_->setText(tr("共 %1 页，渲染精度 %2 dpi。").arg(n).arg(int(pages_[0].dpi)));
@@ -288,7 +339,8 @@ std::shared_ptr<p2p::Result> Pdf2PltPage::compute(const Cfg& c) const {
     const double mm = pages_[0].dpi / 25.4; const p2p::FinishOpts fo{c.keepOuter, c.keepAll, false};
     if (plan_) {
         p2p::Layout L = *layout_;
-        if (c.ovMode != 0) { L.overlapPx = {std::max(0, int(std::floor(c.ovH * mm + 0.5))), std::max(0, int(std::floor(c.ovV * mm + 0.5)))}; L.lock = true; }
+        if (c.ovMode == 0 && fromTable_ && tableInsetMm_ >= 0) { const int px = std::max(0, int(std::floor(tableInsetMm_ * 2 * mm + 0.5))); L.overlapPx = {px, px}; L.lock = true; }
+        else if (c.ovMode != 0) { L.overlapPx = {std::max(0, int(std::floor(c.ovH * mm + 0.5))), std::max(0, int(std::floor(c.ovV * mm + 0.5)))}; L.lock = true; }
         return std::make_shared<p2p::Result>(p2p::finish(*set_, L, fo));
     }
     const auto keep = keepList(c); const auto& h = layout_->best;
@@ -316,4 +368,18 @@ QString Pdf2PltPage::generate(const QString& outPath) {
     res_ = compute(c); if (!res_) return {};
     QFile o(outPath); if (!o.open(QIODevice::WriteOnly)) return {};
     o.write(res_->plt.data(), qint64(res_->plt.size())); lastOut_ = outPath; return outPath;
+}
+
+void Pdf2PltPage::restoreAuto() {
+    if (!ready_ || plan_ || busy_) return;
+    const double mm = pages_[0].dpi / 25.4;
+    building_ = true;
+    rowsSp_->setValue(autoHyp_.rows); colsSp_->setValue(autoHyp_.cols);
+    orderCb_->setCurrentIndex(autoHyp_.colMajor ? 0 : 1);
+    skipEd_->setText(autoSkip_);
+    ovCb_->setCurrentIndex(0);
+    ovHSp_->setValue(std::round(layout_->overlapPx.H / mm * 10) / 10); ovVSp_->setValue(std::round(layout_->overlapPx.V / mm * 10) / 10);
+    ovHSp_->setEnabled(false); ovVSp_->setEnabled(false);
+    building_ = false;
+    buildCells();
 }

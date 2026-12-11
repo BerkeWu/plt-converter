@@ -215,11 +215,11 @@ QString PdfExporterQt::write(const layout::Plan& plan, const QString& path, cons
         for (int idx : order) {
             const auto& pg = plan.pages[idx];
             tab.push_back(pg.overview ? layouttable::Entry{layouttable::kOverview, layouttable::kOverview}
-                                      : layouttable::Entry{static_cast<uint16_t>(pg.row), static_cast<uint16_t>(pg.col)});
+                                      : layouttable::Entry{static_cast<uint16_t>(pg.row + 1), static_cast<uint16_t>(pg.col + 1)});   // 1-based, as documented
         }
         std::random_device rd;
         const uint64_t nonce = (static_cast<uint64_t>(rd()) << 32) ^ rd();
-        hinted = layouttable::embed(tmp.toStdString(), layouttable::encode(tab, nonce), true);
+        hinted = layouttable::embed(tmp.toStdString(), layouttable::encode(tab, nonce, plan.inset), true);
     }
 #endif
     if (!hinted) addNoScalingHint(tmp);

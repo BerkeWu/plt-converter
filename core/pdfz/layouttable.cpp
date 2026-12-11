@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "pdfz/layouttable.h"
 
 #include <qpdf/QPDF.hh>
@@ -50,9 +51,14 @@ bool unb64(const std::string& s, std::vector<uint8_t>& v) {
 }
 }  // namespace
 
-std::string encode(const std::vector<Entry>& e, uint64_t nonce) {
-    std::vector<uint8_t> p = {'H', 'Y', 'L', '1', static_cast<uint8_t>(e.size() & 0xFF), static_cast<uint8_t>(e.size() >> 8 & 0xFF)};
+std::string encode(const std::vector<Entry>& e, uint64_t nonce, double insetMm) {
+    const bool v2 = insetMm >= 0;
+    std::vector<uint8_t> p = {'H', 'Y', 'L', static_cast<uint8_t>(v2 ? '2' : '1'), static_cast<uint8_t>(e.size() & 0xFF), static_cast<uint8_t>(e.size() >> 8 & 0xFF)};
     for (const auto& x : e) { p.push_back(x.row & 0xFF); p.push_back(x.row >> 8); p.push_back(x.col & 0xFF); p.push_back(x.col >> 8); }
+    if (v2) {   // HYL2: sheet edge -> registration frame, in 0.1 mm (neighbouring sheets overlap by twice this)
+        const uint16_t v = static_cast<uint16_t>(std::min(65535.0, std::max(0.0, insetMm * 10 + 0.5)));
+        p.push_back(v & 0xFF); p.push_back(v >> 8);
+    }
     const uint32_t c = crc32(p.data(), p.size());
     for (int i = 0; i < 4; ++i) p.push_back(static_cast<uint8_t>(c >> (8 * i) & 0xFF));
     keystream(nonce, p.data(), p.size());
@@ -62,16 +68,18 @@ std::string encode(const std::vector<Entry>& e, uint64_t nonce) {
     return b64(out);
 }
 
-bool decode(const std::string& text, std::vector<Entry>& e) {
+bool decode(const std::string& text, std::vector<Entry>& e, double* insetMm) {
+    if (insetMm) *insetMm = -1;
     std::vector<uint8_t> v;
     if (!unb64(text, v) || v.size() < 8 + 6 + 4) return false;
     uint64_t nonce = 0;
     for (int i = 0; i < 8; ++i) nonce |= static_cast<uint64_t>(v[i]) << (8 * i);
     std::vector<uint8_t> p(v.begin() + 8, v.end());
     keystream(nonce, p.data(), p.size());
-    if (p[0] != 'H' || p[1] != 'Y' || p[2] != 'L' || p[3] != '1') return false;
+    if (p[0] != 'H' || p[1] != 'Y' || p[2] != 'L' || (p[3] != '1' && p[3] != '2')) return false;
+    const bool v2 = p[3] == '2';
     const size_t n = p[4] | p[5] << 8;
-    if (p.size() != 6 + n * 4 + 4) return false;
+    if (p.size() != 6 + n * 4 + (v2 ? 2 : 0) + 4) return false;
     uint32_t want = 0;
     for (int i = 0; i < 4; ++i) want |= static_cast<uint32_t>(p[p.size() - 4 + i]) << (8 * i);
     if (crc32(p.data(), p.size() - 4) != want) return false;
@@ -81,6 +89,7 @@ bool decode(const std::string& text, std::vector<Entry>& e) {
         e[i].row = static_cast<uint16_t>(q[0] | q[1] << 8);
         e[i].col = static_cast<uint16_t>(q[2] | q[3] << 8);
     }
+    if (v2 && insetMm) { const uint8_t* q = &p[6 + n * 4]; *insetMm = (q[0] | q[1] << 8) / 10.0; }
     return true;
 }
 

@@ -12,9 +12,11 @@ constexpr uint16_t kOverview = 0xFFFF;   // row = col = kOverview marks the over
 struct Entry { uint16_t row = 0, col = 0; };   // 1-based grid position of the page at this PDF position
 
 // Obfuscated, printable (base64) text.  nonce = 8 random bytes chosen by the caller.
-std::string encode(const std::vector<Entry>& pdfOrder, uint64_t nonce);
+// insetMm >= 0 writes the HYL2 form (adds the sheet-edge -> registration-frame distance); < 0 writes the old HYL1 form.
+std::string encode(const std::vector<Entry>& pdfOrder, uint64_t nonce, double insetMm = -1);
 // Returns false on bad base64 / magic / checksum.
-bool decode(const std::string& text, std::vector<Entry>& pdfOrder);
+// Reads HYL1 and HYL2; *insetMm gets the HYL2 inset (mm) or -1.
+bool decode(const std::string& text, std::vector<Entry>& pdfOrder, double* insetMm = nullptr);
 
 // QPDF side (no Qt).  Stores `text` under /Info /HYLayout and (if setNoScaling) /ViewerPreferences /PrintScaling /None,
 // rewriting the file in place via a temp file.  Returns false (file untouched) on any failure.
