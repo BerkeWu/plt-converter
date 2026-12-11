@@ -125,6 +125,7 @@ struct BatchUi {
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
+    void convertToBatch();   // 单文件 → 批量（保留当前文件与参数）
     MainWindow();
     void loadFile(const QString& path);
     void goStep(int step);                       // 0 = 导入, 1 = 排版设置, 2 = 预览导出
@@ -233,7 +234,7 @@ private:
     bool isOverridden(const BatchItem& it, const State& base) const;
     State deriveState(const BatchItem& it, const State& base) const;
     void applyTemplateToItems(const State& oldT, const State& newT, int* keptCustom);
-    void convertToBatch();
+
     void updateRowStatus(int id);
     void onExportResult(const ExportResult& r);
     void activateItem(int idx);

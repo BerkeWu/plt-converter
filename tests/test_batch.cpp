@@ -99,7 +99,7 @@ int main(int argc, char** argv) {
         loop.exec();
         CHECK(ok, "single mode: file loaded");
         w.edit([](State& s) { s.paper = "A3"; s.margin = 8; });
-        for (auto* b : w.findChildren<QPushButton*>("toBatchBtn")) b->click();
+        w.convertToBatch();
         CHECK(w.batchMode() && w.batchItems().size() == 1, "「转为批量」 carries the current file into the queue");
         waitScan(w);
         CHECK(w.batchItems()[0]->state.paper == "A3" && w.batchItems()[0]->state.margin == 8, "…with its parameters");

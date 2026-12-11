@@ -257,7 +257,7 @@ MainWindow::MainWindow() {
     connect(&exportTick_, &QTimer::timeout, this, &MainWindow::exportTick);
     loadTemplates();
     QTimer::singleShot(400, this, &MainWindow::offerRestore);
-    canvas_->setEmptyHint(tr("把 .plt 文件拖到这里\n或点击左侧「选择 PLT 文件」（Ctrl+O）"));
+    canvas_->setEmptyHint(tr("把 .plt 文件拖到这里\n或点击左侧「添加文件」（Ctrl+O）"));
     syncUi();
     goStep(0);
 }
@@ -285,14 +285,15 @@ QWidget* MainWindow::buildTopBar() {
     auto* ml = new QHBoxLayout(mode);
     ml->setContentsMargins(3, 3, 3, 3);
     ml->setSpacing(0);
-    bu_.modeSingle = new QPushButton(tr("单文件"));
+    bu_.modeSingle = new QPushButton(tr("转 PDF"));
     bu_.modeBatch = new QPushButton(tr("批量转换"));
     bu_.modeSingle->setProperty("on", true);
     bu_.modeBatch->setToolTip(tr("一次设置参数，批量转换最多 20 个文件"));
-    connect(bu_.modeSingle, &QPushButton::clicked, this, [this] { setBatchMode(false); });
-    connect(bu_.modeBatch, &QPushButton::clicked, this, [this] { setBatchMode(true); });
-    ml->addWidget(bu_.modeSingle);
+    bu_.modeSingle->setToolTip(tr("PLT 转 PDF：添加 1 个文件走单文件流程，添加多个文件（最多 20 个）自动进入批量流程"));
+    connect(bu_.modeSingle, &QPushButton::clicked, this, [this] { /* 入口合并：单文件/批量由添加的文件数自动判断 */ syncUi(); });
     ml->addWidget(bu_.modeBatch);
+    bu_.modeBatch->hide();
+    ml->addWidget(bu_.modeSingle);
 #ifdef PLT_WITH_WM
     modeWm_ = new QPushButton(tr("水印处理"));
     modeWm_->setToolTip(tr("去除 / 批量去除 PDF 纸样上的水印"));
@@ -369,7 +370,7 @@ QWidget* MainWindow::buildImportPanel() {
     auto* l = new QVBoxLayout(w);
     l->setContentsMargins(16, 16, 16, 16);
     l->setSpacing(11);
-    openBtn_ = primaryButton(tr("选择 PLT 文件…"));
+    openBtn_ = primaryButton(tr("添加文件…"));
     connect(openBtn_, &QPushButton::clicked, this, &MainWindow::chooseFile);
     l->addWidget(openBtn_);
     impDrag_ = noteLabel(tr("也可以把 .plt 文件拖到窗口任意位置。扩展名不区分大小写，支持中文和空格路径。"));
@@ -437,11 +438,6 @@ QWidget* MainWindow::buildImportPanel() {
     selInfo_ = noteLabel();
     l->addWidget(selInfo_);
     l->addStretch(1);
-    auto* toBatch = plainButton(tr("转为批量转换"));
-    toBatch->setToolTip(tr("把当前文件和参数带入批量转换，继续添加更多文件"));
-    connect(toBatch, &QPushButton::clicked, this, [this] { convertToBatch(); });
-    toBatch->setObjectName("toBatchBtn");
-    l->addWidget(toBatch);
     toLayoutBtn_ = primaryButton(tr("下一步：排版设置"));
     connect(toLayoutBtn_, &QPushButton::clicked, this, [this] { goStep(1); });
     l->addWidget(toLayoutBtn_);
@@ -1062,8 +1058,8 @@ void MainWindow::syncUi() {
             stepBtn_[i]->style()->polish(stepBtn_[i]);
             stepBtn_[i]->setEnabled(batch_ ? i <= maxBatchStep() : (i == 0 || loadedDoc));
         }
-        bu_.modeSingle->setProperty("on", !batch_);
-        bu_.modeBatch->setProperty("on", batch_);
+        bu_.modeSingle->setProperty("on", true);
+        bu_.modeBatch->setProperty("on", false);
         for (auto* b : {bu_.modeSingle, bu_.modeBatch}) { b->style()->unpolish(b); b->style()->polish(b); }
     }
     // import panel
@@ -1434,8 +1430,11 @@ void MainWindow::goStep(int step) {
 
 void MainWindow::chooseFile() {
     if (batch_) { batchAddDialog(false); return; }
-    const QString f = QFileDialog::getOpenFileName(this, tr("选择 PLT 文件"), path_.isEmpty() ? QString() : QFileInfo(path_).absolutePath(), tr("PLT 文件 (*.plt *.PLT);;所有文件 (*)"));
-    if (!f.isEmpty()) loadFile(f);
+    const QStringList fs = QFileDialog::getOpenFileNames(this, tr("添加 PLT 文件"), path_.isEmpty() ? QString() : QFileInfo(path_).absolutePath(), tr("PLT 文件 (*.plt *.PLT);;所有文件 (*)"));
+    if (fs.isEmpty()) return;
+    if (fs.size() == 1) { loadFile(fs.first()); return; }
+    setBatchMode(true);   // 入口合并：多个文件自动进入批量流程
+    addBatchFiles(fs);
 }
 
 void MainWindow::dragEnterEvent(QDragEnterEvent* e) {
@@ -1457,7 +1456,8 @@ void MainWindow::dropEvent(QDropEvent* e) {
         if (f.endsWith(".plt", Qt::CaseInsensitive)) plts << f; else ++other;
     }
     if (plts.isEmpty()) { QMessageBox::warning(this, tr("无法导入"), tr("仅支持 .plt 文件（已忽略 %1 个其他文件）。").arg(other)); return; }
-    if (plts.size() > 1) QMessageBox::information(this, tr("提示"), tr("单文件模式一次只处理一个文件，已导入第一个：%1。\n多个文件请使用「批量转换」（开发中）。").arg(QFileInfo(plts[0]).fileName()));
+    if (plts.size() > 1) { setBatchMode(true); addBatchFiles(plts); return; }
+    if (false) QMessageBox::information(this, tr("提示"), tr("单文件模式一次只处理一个文件，已导入第一个：%1。\n多个文件请使用「批量转换」（开发中）。").arg(QFileInfo(plts[0]).fileName()));
     loadFile(plts[0]);
 }
 
