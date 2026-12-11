@@ -37,6 +37,9 @@ public:
     double resultWidthMm() const { return res_ ? res_->widthMm : 0; }
     double resultHeightMm() const { return res_ ? res_->heightMm : 0; }
     QString suggestedName() const;
+    void swapCellsForTest(int r0, int c0, int r1, int c1) { swapCells(r0, c0, r1, c1); }
+    void blankCellForTest(int r, int c, bool insert) { blankCell(r, c, insert); }
+    bool hasManualCells() const { return !manualCells_.empty(); }
     Q_INVOKABLE void previewForTest() { makePreview(); }
     bool hasResult() const { return bool(res_); }
 signals:
@@ -59,6 +62,10 @@ private:
     struct Cfg { int rows = 1, cols = 1; QString skip; bool colMajor = true; int ovMode = 0; double ovH = 0, ovV = 0; bool keepOuter = true, keepAll = false; };
     void goStep(int s);
     void restoreAuto();
+    void materialize();
+    void swapCells(int r0, int c0, int r1, int c1);
+    void blankCell(int r, int c, bool insert);
+    void openOverlapDialog();
     void buildCells();
     void cfgFromUi();
     void onLoaded();
@@ -75,7 +82,7 @@ private:
     QPushButton* stepBtn_[3];
     QLabel *fileLabel_, *infoLabel_, *busyLabel_, *autoLabel_, *noteLabel_, *sizeLabel_, *outLabel_;
     QProgressBar* bar_;
-    QPushButton *byColBtn_ = nullptr, *byRowBtn_ = nullptr, *ovChip_[5] = {}, *restoreBtn_ = nullptr;
+    QPushButton *byColBtn_ = nullptr, *byRowBtn_ = nullptr, *ovChip_[5] = {}, *restoreBtn_ = nullptr, *manualOvBtn_ = nullptr;
     QPushButton *pickBtn_, *nextBtn_, *saveBtn_, *openBtn_, *toPdfBtn_;
     QSpinBox *rowsSp_, *colsSp_;
     QLineEdit* skipEd_;
@@ -94,6 +101,7 @@ private:
     std::shared_ptr<p2p::Result> res_;
     std::vector<std::vector<int>> cellPages_;   // grid shown in step 2: page index or -1
     std::vector<int> autoCells_;
+    std::vector<std::vector<int>> manualCells_;   // hand-arranged grid (empty = derived from rows/cols/skip/order)
     p2p::Hyp autoHyp_;
     QString autoSkip_;
     bool ready_ = false, busy_ = false, building_ = false, fromTable_ = false;

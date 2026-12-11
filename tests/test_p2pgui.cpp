@@ -54,6 +54,14 @@ int main(int argc, char** argv) {
         CHECK(p.recognised() && p.pageCount() == 7, "7 pages");
         const QString out = tmp.path() + "/a.plt";
         CHECK(!p.generate(out).isEmpty() && QFile(out).size() > 100, "PLT written");
+        // hand arrangement: swap two sheets, then insert a blank sheet; export must still work and not crash
+        const int r0 = p.rows(), c0 = p.cols();
+        p.swapCellsForTest(0, 0, r0 - 1, c0 - 1);
+        CHECK(p.hasManualCells(), "swapping cells creates a manual arrangement");
+        CHECK(!p.generate(tmp.path() + "/sw.plt").isEmpty(), "export after swap");
+        p.blankCellForTest(0, 0, true);
+        CHECK(p.rows() * p.cols() >= 8, "insert blank sheet grows the grid");
+        CHECK(!p.generate(tmp.path() + "/bl.plt").isEmpty(), "export after inserting a blank sheet");
         if (const QByteArray d = qgetenv("PLT_SHOT_DIR"); !d.isEmpty()) {
             p.resize(1280, 760); p.show(); p.grab().save(QString::fromUtf8(d) + "/p2p_s2.png");
             p.previewForTest(); QEventLoop l; QObject::connect(&p, &Pdf2PltPage::previewReady, &l, &QEventLoop::quit); QTimer::singleShot(60000, &l, &QEventLoop::quit); l.exec();

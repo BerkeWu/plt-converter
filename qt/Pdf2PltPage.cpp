@@ -1,6 +1,16 @@
 #include "Pdf2PltPage.h"
 #include "p2p_qtpdf.h"
 
+#include <QApplication>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QSlider>
+#include <map>
+#include <QContextMenuEvent>
+#include <QDrag>
+#include <QMenu>
+#include <QMouseEvent>
+#include <functional>
 #include <QCheckBox>
 #include <QDir>
 #include <QRegularExpression>
@@ -58,6 +68,34 @@ protected:
     }
 private:
     std::shared_ptr<p2p::Result> r_;
+};
+
+// One thumbnail cell of the splice grid: drag onto another cell to swap, right-click for 插入空白页 / 设为空白页.
+class CellFrame : public QFrame {
+public:
+    int r = 0, c = 0; bool editable = false;
+    std::function<void(int, int, int, int)> onSwap;       // fromR, fromC, toR, toC
+    std::function<void(int, int, bool)> onBlank;          // r, c, insert(true) / replace-by-blank(false)
+protected:
+    void mousePressEvent(QMouseEvent* e) override { if (e->button() == Qt::LeftButton) press_ = e->pos(); QFrame::mousePressEvent(e); }
+    void mouseMoveEvent(QMouseEvent* e) override {
+        if (!editable || !(e->buttons() & Qt::LeftButton) || (e->pos() - press_).manhattanLength() < QApplication::startDragDistance()) return;
+        auto* d = new QDrag(this); auto* m = new QMimeData; m->setData("application/x-hy-cell", QByteArray::number(r) + "," + QByteArray::number(c));
+        d->setMimeData(m); d->setPixmap(grab().scaledToWidth(90)); d->exec(Qt::MoveAction);
+    }
+    void dragEnterEvent(QDragEnterEvent* e) override { if (editable && e->mimeData()->hasFormat("application/x-hy-cell")) e->acceptProposedAction(); }
+    void dropEvent(QDropEvent* e) override {
+        const auto p = e->mimeData()->data("application/x-hy-cell").split(',');
+        if (p.size() == 2 && onSwap) { e->acceptProposedAction(); onSwap(p[0].toInt(), p[1].toInt(), r, c); }
+    }
+    void contextMenuEvent(QContextMenuEvent* e) override {
+        if (!editable) return;
+        QMenu m; auto* ins = m.addAction(tr("在此处插入空白页（后面的页顺延）")); auto* rep = m.addAction(tr("把这一格设为空白页"));
+        auto* a = m.exec(e->globalPos());
+        if (a == ins && onBlank) onBlank(r, c, true); else if (a == rep && onBlank) onBlank(r, c, false);
+    }
+private:
+    QPoint press_;
 };
 
 namespace {
@@ -167,8 +205,9 @@ QWidget* Pdf2PltPage::buildGrid() {
         l->addWidget(row);
     }
     auto* ov = new QWidget; auto* ovl = new QHBoxLayout(ov); ovl->setContentsMargins(0, 0, 0, 0);
+    manualOvBtn_ = btn(tr("手动定义重叠区…")); manualOvBtn_->setToolTip(tr("把相邻两张纸叠在一起，拖动橙线让线条重合；右键放大镜")); connect(manualOvBtn_, &QPushButton::clicked, this, &Pdf2PltPage::openOverlapDialog);
     ovHSp_ = new QDoubleSpinBox; ovVSp_ = new QDoubleSpinBox; for (auto* s : {ovHSp_, ovVSp_}) { s->setRange(0, 80); s->setDecimals(1); s->setSuffix(" mm"); }
-    ovHSp_->setPrefix(tr("横 ")); ovVSp_->setPrefix(tr("纵 ")); ovl->addWidget(ovHSp_); ovl->addWidget(ovVSp_); l->addWidget(ov);
+    ovHSp_->setPrefix(tr("横 ")); ovVSp_->setPrefix(tr("纵 ")); ovl->addWidget(ovHSp_); ovl->addWidget(ovVSp_); l->addWidget(ov); l->addWidget(manualOvBtn_);
     keepOuterCb_ = new QCheckBox(tr("保留最外圈边距")); keepOuterCb_->setChecked(true); l->addWidget(keepOuterCb_);
     keepAllCb_ = new QCheckBox(tr("保留页面全部内容")); keepAllCb_->setToolTip(tr("不清除页码、边框、测试框等页面附加内容")); l->addWidget(keepAllCb_);
     noteLabel_ = note(); l->addWidget(noteLabel_); l->addStretch(1);
@@ -178,8 +217,9 @@ QWidget* Pdf2PltPage::buildGrid() {
     auto* sc = new QScrollArea; sc->setWidgetResizable(true); sc->setFrameShape(QFrame::NoFrame);
     gridHost_ = new QWidget; grid_ = new QGridLayout(gridHost_); grid_->setSpacing(6); grid_->setAlignment(Qt::AlignTop | Qt::AlignLeft); sc->setWidget(gridHost_); h->addWidget(sc, 1); h->addWidget(side);
     auto changed = [this] { if (!building_) { ovHSp_->setEnabled(ovCb_->currentIndex() == 4); ovVSp_->setEnabled(ovCb_->currentIndex() == 4); buildCells(); } };
-    connect(rowsSp_, qOverload<int>(&QSpinBox::valueChanged), this, changed); connect(colsSp_, qOverload<int>(&QSpinBox::valueChanged), this, changed);
-    connect(skipEd_, &QLineEdit::editingFinished, this, changed); connect(orderCb_, qOverload<int>(&QComboBox::currentIndexChanged), this, changed);
+    auto structural = [this, changed] { if (!building_) manualCells_.clear(); changed(); };
+    connect(rowsSp_, qOverload<int>(&QSpinBox::valueChanged), this, structural); connect(colsSp_, qOverload<int>(&QSpinBox::valueChanged), this, structural);
+    connect(skipEd_, &QLineEdit::editingFinished, this, structural); connect(orderCb_, qOverload<int>(&QComboBox::currentIndexChanged), this, structural);
     connect(ovCb_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, changed] {
         const int m = ovCb_->currentIndex(); if (m >= 1 && m <= 3) { const double v = m == 1 ? 0 : m == 2 ? 5 : 10; building_ = true; ovHSp_->setValue(v); ovVSp_->setValue(v); building_ = false; } changed(); });
     return w;
@@ -218,7 +258,7 @@ int Pdf2PltPage::cols() const { return colsSp_->value(); }
 
 void Pdf2PltPage::reset() {
     loadWatch_.waitForFinished(); prevWatch_.waitForFinished();
-    fromTable_ = false; tableInsetMm_ = -1;
+    fromTable_ = false; tableInsetMm_ = -1; manualCells_.clear();
     pages_.clear(); plan_.reset(); set_.reset(); layout_.reset(); res_.reset(); path_.clear(); lastOut_.clear(); ready_ = false;
     building_ = true; rowsSp_->setValue(1); colsSp_->setValue(1); skipEd_->clear(); orderCb_->setCurrentIndex(0); ovCb_->setCurrentIndex(0); ovHSp_->setValue(0); ovVSp_->setValue(0); keepOuterCb_->setChecked(true); keepAllCb_->setChecked(false); building_ = false;
     fileLabel_->clear(); infoLabel_->clear(); busyLabel_->clear(); bar_->hide(); pickBtn_->setEnabled(true); openBtn_->setEnabled(false); toPdfBtn_->setEnabled(false);
@@ -316,15 +356,20 @@ void Pdf2PltPage::buildCells() {
     cellPages_.clear();
     const int rows = rowsSp_->value(), cols = colsSp_->value();
     Cfg c; c.skip = skipEd_->text(); const auto keep = keepList(c); const bool colMajor = orderCb_->currentIndex() == 0;
+    const bool haveManual = !plan_ && int(manualCells_.size()) == rows && !manualCells_.empty() && int(manualCells_[0].size()) == cols;
+    if (!haveManual) manualCells_.clear();
     for (int r = 0; r < rows; r++) {
         cellPages_.emplace_back();
         for (int cc = 0; cc < cols; cc++) {
             int pg = -1;
             if (plan_) { const int k = plan_->cells[r][cc]; pg = k >= 0 ? plan_->keep[k] : -1; }
+            else if (haveManual) pg = manualCells_[r][cc];
             else { const int j = colMajor ? cc * rows + r : r * cols + cc; pg = j < int(keep.size()) ? keep[j] : -1; }
             cellPages_[r].push_back(pg);
-            auto* cell = new QFrame; cell->setObjectName("card"); auto* v = new QVBoxLayout(cell); v->setContentsMargins(4, 4, 4, 4); v->setSpacing(2);
-            auto* t = new QLabel(QStringLiteral("%1-%2").arg(r + 1).arg(cc + 1) + (pg >= 0 ? tr("　第 %1 页").arg(pg + 1) : tr("　空白（系统补齐）"))); t->setProperty("note", true); v->addWidget(t);
+            auto* cell = new CellFrame; cell->setObjectName("card"); cell->r = r; cell->c = cc; cell->editable = !plan_; cell->setAcceptDrops(!plan_);
+            cell->onSwap = [this](int r0, int c0, int r1, int c1) { swapCells(r0, c0, r1, c1); };
+            cell->onBlank = [this](int r0, int c0, bool ins) { blankCell(r0, c0, ins); }; auto* v = new QVBoxLayout(cell); v->setContentsMargins(4, 4, 4, 4); v->setSpacing(2);
+            auto* t = new QLabel(QStringLiteral("%1-%2").arg(r + 1).arg(cc + 1) + (pg >= 0 ? tr("　第 %1 页").arg(pg + 1) : tr("　空白页"))); t->setProperty("note", true); v->addWidget(t);
             auto* img = new QLabel; img->setAlignment(Qt::AlignCenter); img->setFixedSize(150, pg >= 0 ? int(150.0 * pages_[pg].h / pages_[pg].w) : 100);
             if (pg >= 0) img->setPixmap(thumb(pg)); else img->setText(tr("空白")); v->addWidget(img);
             grid_->addWidget(cell, r, cc);
@@ -342,6 +387,16 @@ std::shared_ptr<p2p::Result> Pdf2PltPage::compute(const Cfg& c) const {
         if (c.ovMode == 0 && fromTable_ && tableInsetMm_ >= 0) { const int px = std::max(0, int(std::floor(tableInsetMm_ * 2 * mm + 0.5))); L.overlapPx = {px, px}; L.lock = true; }
         else if (c.ovMode != 0) { L.overlapPx = {std::max(0, int(std::floor(c.ovH * mm + 0.5))), std::max(0, int(std::floor(c.ovV * mm + 0.5)))}; L.lock = true; }
         return std::make_shared<p2p::Result>(p2p::finish(*set_, L, fo));
+    }
+    if (!manualCells_.empty()) {
+        // hand-arranged grid (swapped / blank pages): build a set of just the used pages and lay it out by cell
+        p2p::PreppedSet sub; sub.frameConsensus = set_->frameConsensus; std::map<int, int> idx;
+        std::vector<std::vector<int>> cells = manualCells_;
+        for (auto& row : cells) for (int& pg : row) if (pg >= 0) { auto it = idx.find(pg); if (it == idx.end()) { it = idx.emplace(pg, int(sub.pages.size())).first; sub.pages.push_back(set_->pages[pg]); } pg = it->second; }
+        if (sub.pages.empty()) return nullptr;
+        p2p::Layout L = p2p::labelLayout(sub, cells);
+        if (c.ovMode != 0) { L.overlapPx = {std::max(0, int(std::floor(c.ovH * mm + 0.5))), std::max(0, int(std::floor(c.ovV * mm + 0.5)))}; L.lock = true; }
+        return std::make_shared<p2p::Result>(p2p::finish(sub, L, fo));
     }
     const auto keep = keepList(c); const auto& h = layout_->best;
     const bool same = c.ovMode == 0 && layout_->ok && c.rows == h.rows && c.cols == h.cols && c.colMajor == h.colMajor && c.skip == autoSkip_;
@@ -373,6 +428,7 @@ QString Pdf2PltPage::generate(const QString& outPath) {
 void Pdf2PltPage::restoreAuto() {
     if (!ready_ || plan_ || busy_) return;
     const double mm = pages_[0].dpi / 25.4;
+    manualCells_.clear();
     building_ = true;
     rowsSp_->setValue(autoHyp_.rows); colsSp_->setValue(autoHyp_.cols);
     orderCb_->setCurrentIndex(autoHyp_.colMajor ? 0 : 1);
@@ -382,4 +438,115 @@ void Pdf2PltPage::restoreAuto() {
     ovHSp_->setEnabled(false); ovVSp_->setEnabled(false);
     building_ = false;
     buildCells();
+}
+
+void Pdf2PltPage::materialize() {
+    if (!manualCells_.empty()) return;
+    manualCells_ = cellPages_;
+}
+void Pdf2PltPage::swapCells(int r0, int c0, int r1, int c1) {
+    if (plan_ || (r0 == r1 && c0 == c1) || cellPages_.empty()) return;
+    materialize();
+    std::swap(manualCells_[r0][c0], manualCells_[r1][c1]);
+    buildCells();
+}
+void Pdf2PltPage::blankCell(int r, int c, bool insert) {
+    if (plan_ || cellPages_.empty()) return;
+    materialize();
+    const int rows = int(manualCells_.size()), cols = int(manualCells_[0].size());
+    if (!insert) { manualCells_[r][c] = -1; buildCells(); return; }
+    // insert a blank sheet at this cell: pages after it move one place on, in the current reading order
+    const bool colMajor = orderCb_->currentIndex() == 0;
+    std::vector<int> seq;
+    for (int a = 0; a < (colMajor ? cols : rows); a++) for (int b = 0; b < (colMajor ? rows : cols); b++) seq.push_back(colMajor ? manualCells_[b][a] : manualCells_[a][b]);
+    const int at = colMajor ? c * rows + r : r * cols + c;
+    seq.insert(seq.begin() + at, -1);
+    int nr = rows, nc = cols;
+    while (nr * nc < int(seq.size())) { if (colMajor) nc++; else nr++; }
+    seq.resize(size_t(nr) * nc, -1);
+    manualCells_.assign(nr, std::vector<int>(nc, -1));
+    for (int i = 0; i < int(seq.size()); i++) { const int a = colMajor ? i % nr : i / nc, b = colMajor ? i / nr : i % nc; manualCells_[a][b] = seq[i]; }
+    building_ = true; rowsSp_->setValue(nr); colsSp_->setValue(nc); building_ = false;
+    buildCells();
+}
+
+// ---------------------------------------------------------------------------- 手动定义重叠区
+// Two neighbouring sheets are laid over each other; drag the orange line (the neighbour's edge) until the patterns coincide.
+class OverlapView : public QWidget {
+public:
+    OverlapView(const p2p::PageImage* a, const p2p::PageImage* b, bool horizontal, double dpi, double startMm) : a_(a), b_(b), hor_(horizontal), mm_(dpi / 25.4), ow_(startMm) { setMinimumSize(560, 420); setMouseTracking(false); }
+    double overlapMm() const { return ow_; }
+    void setZoom(double z) { zoom_ = z; update(); }
+    std::function<void(double)> onChange;
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this); p.fillRect(rect(), Qt::white);
+        const double s = zoom_ * 2.0 / mm_ * 1.0;                       // screen px per source px (zoom 1 ~ 2 px / mm * zoom)
+        const double owPx = ow_ * mm_;
+        auto img = [](const p2p::PageImage* q) { return QImage(q->rgb.data(), q->w, q->h, q->w * 3, QImage::Format_RGB888); };
+        const QImage A = img(a_), B = img(b_);
+        // view window around the seam: A's far edge at the centre
+        const double seam = hor_ ? A.width() - owPx / 2 : A.height() - owPx / 2;            // centre of the overlap band in A coordinates
+        p.save(); p.translate(width() / 2.0, height() / 2.0); p.scale(s, s);
+        if (hor_) { p.translate(-seam, -A.height() / 2.0); } else { p.translate(-A.width() / 2.0, -seam); }
+        p.setOpacity(0.55); p.drawImage(0, 0, A);
+        p.setCompositionMode(QPainter::CompositionMode_Multiply); p.setOpacity(0.85);
+        if (hor_) p.drawImage(QPointF(A.width() - owPx, 0), B); else p.drawImage(QPointF(0, A.height() - owPx), B);
+        p.restore();
+        p.setPen(QPen(QColor("#F28C28"), 2));
+        const double x = width() / 2.0 + (hor_ ? (-owPx / 2) * s : 0), y = height() / 2.0 + (hor_ ? 0 : (-owPx / 2) * s);
+        if (hor_) p.drawLine(QPointF(x, 0), QPointF(x, height())); else p.drawLine(QPointF(0, y), QPointF(width(), y));
+        p.setPen(Qt::black);
+        p.drawText(10, 20, QObject::tr("重叠 %1 mm — 左右（上下）拖动橙线，让两张纸的线条重合").arg(ow_, 0, 'f', 1));
+        // magnifier under the cursor
+        if (mag_) {
+            const int R = 70; const QRect r(cur_.x() - R, cur_.y() - R - 90, 2 * R, 2 * R);
+            const QPixmap snap = grab(QRect(cur_.x() - R / 3, cur_.y() - R / 3, 2 * R / 3, 2 * R / 3));
+            p.drawPixmap(r, snap); p.setPen(QPen(Qt::black, 2)); p.drawRect(r);
+        }
+    }
+    void mousePressEvent(QMouseEvent* e) override { drag_ = true; mag_ = e->button() == Qt::RightButton; cur_ = e->pos(); if (!mag_) move(e->pos()); else update(); }
+    void mouseMoveEvent(QMouseEvent* e) override { cur_ = e->pos(); if (drag_ && !mag_) move(e->pos()); else if (mag_) update(); }
+    void mouseReleaseEvent(QMouseEvent*) override { drag_ = false; mag_ = false; update(); }
+private:
+    void move(const QPoint& pt) {
+        const double s = zoom_ * 2.0 / mm_;
+        const double off = hor_ ? (pt.x() - width() / 2.0) : (pt.y() - height() / 2.0);
+        // the orange line sits at -owPx/2 from the centre: moving it left makes the overlap larger
+        const double owPx = -2 * off / s;
+        ow_ = std::clamp(owPx / mm_, 0.0, 80.0); if (onChange) onChange(ow_); update();
+    }
+    const p2p::PageImage *a_, *b_; bool hor_; double mm_, ow_, zoom_ = 1.5; bool drag_ = false, mag_ = false; QPoint cur_;
+};
+
+void Pdf2PltPage::openOverlapDialog() {
+    if (!ready_ || busy_ || cellPages_.empty()) return;
+    int ah = -1, bh = -1, av = -1, bv = -1;
+    const int R = int(cellPages_.size()), C = int(cellPages_[0].size());
+    for (int r = 0; r < R && ah < 0; r++) for (int c = 0; c + 1 < C; c++) if (cellPages_[r][c] >= 0 && cellPages_[r][c + 1] >= 0) { ah = cellPages_[r][c]; bh = cellPages_[r][c + 1]; break; }
+    for (int c = 0; c < C && av < 0; c++) for (int r = 0; r + 1 < R; r++) if (cellPages_[r][c] >= 0 && cellPages_[r + 1][c] >= 0) { av = cellPages_[r][c]; bv = cellPages_[r + 1][c]; break; }
+    if (ah < 0 && av < 0) { QMessageBox::information(this, tr("手动定义重叠区"), tr("没有相邻的两张纸可以对位。")); return; }
+    QDialog dlg(this); dlg.setWindowTitle(tr("手动定义重叠区"));
+    auto* v = new QVBoxLayout(&dlg);
+    v->addWidget(note(tr("把相邻两张纸叠在一起，拖动橙线使线条重合；按住右键出现放大镜。横向、纵向可分别定义。")));
+    auto* tabs = new QStackedWidget; OverlapView *hv = nullptr, *vv = nullptr;
+    auto* sel = new QWidget; auto* sl = new QHBoxLayout(sel); sl->setContentsMargins(0, 0, 0, 0);
+    auto* zoom = new QSlider(Qt::Horizontal); zoom->setRange(10, 60); zoom->setValue(15);
+    QPushButton *hb = btn(tr("横向（左右相邻）")), *vb = btn(tr("纵向（上下相邻）")); hb->setCheckable(true); vb->setCheckable(true);
+    const double dpi = pages_[0].dpi;
+    if (ah >= 0) { hv = new OverlapView(&pages_[ah], &pages_[bh], true, dpi, ovHSp_->value()); tabs->addWidget(hv); sl->addWidget(hb); }
+    if (av >= 0) { vv = new OverlapView(&pages_[av], &pages_[bv], false, dpi, ovVSp_->value()); tabs->addWidget(vv); sl->addWidget(vb); }
+    sl->addStretch(1); sl->addWidget(new QLabel(tr("放大"))); sl->addWidget(zoom);
+    v->addWidget(sel); v->addWidget(tabs, 1);
+    auto show = [&](bool h) { if (h && hv) tabs->setCurrentWidget(hv); else if (vv) tabs->setCurrentWidget(vv); hb->setChecked(h && hv); vb->setChecked(!(h && hv)); };
+    connect(hb, &QPushButton::clicked, &dlg, [&] { show(true); }); connect(vb, &QPushButton::clicked, &dlg, [&] { show(false); });
+    connect(zoom, &QSlider::valueChanged, &dlg, [&](int z) { if (hv) hv->setZoom(z / 10.0); if (vv) vv->setZoom(z / 10.0); });
+    show(hv != nullptr);
+    auto* bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel); bb->button(QDialogButtonBox::Ok)->setText(tr("使用这个重叠")); bb->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
+    connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept); connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject); v->addWidget(bb);
+    dlg.resize(760, 620);
+    if (dlg.exec() != QDialog::Accepted) return;
+    ovCb_->setCurrentIndex(4);
+    if (hv) ovHSp_->setValue(std::round(hv->overlapMm() * 10) / 10);
+    if (vv) ovVSp_->setValue(std::round(vv->overlapMm() * 10) / 10);
 }
