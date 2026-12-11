@@ -125,6 +125,7 @@ struct BatchUi {
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
+    void resetTaskDefaults();
     void convertToBatch();   // 单文件 → 批量（保留当前文件与参数）
     MainWindow();
     void loadFile(const QString& path);

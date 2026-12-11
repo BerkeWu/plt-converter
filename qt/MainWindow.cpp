@@ -247,16 +247,17 @@ MainWindow::MainWindow() {
 
     loadSettings();
     tmpl_ = s_;
+    opts_.outDir = QSettings("HaoyangPattern", "PltConverter").value("lastOutDir").toString();   // 输出文件夹永久记住
     scanPool_.setMaxThreadCount(std::clamp(QThread::idealThreadCount() - 1, 1, 4));  // PRD 4.6: parse concurrency
     autoPool_.setMaxThreadCount(2);
     loadPool_.setMaxThreadCount(1);
     sessionTimer_.setInterval(30000);  // PRD 4.6: auto-save the batch session every 30 s
     connect(&sessionTimer_, &QTimer::timeout, this, &MainWindow::saveSession);
-    sessionTimer_.start();
     exportTick_.setInterval(400);
     connect(&exportTick_, &QTimer::timeout, this, &MainWindow::exportTick);
     loadTemplates();
-    QTimer::singleShot(400, this, &MainWindow::offerRestore);
+    clearSession();   // 不再恢复上次的队列
+
     canvas_->setEmptyHint(tr("把 .plt 文件拖到这里\n或点击左侧「添加文件」（Ctrl+O）"));
     syncUi();
     goStep(0);
@@ -1679,10 +1680,12 @@ void MainWindow::loadSettings() {
     if (!n.alignColor.isValid()) n.alignColor = QColor("#2563EB");
     n.color = QColor(q.value("color", n.color.name()).toString());
     if (!n.color.isValid()) n.color = Qt::black;
-    s_ = n;
+    (void)n;
+    s_ = State();   // 每次打开新任务都恢复默认参数，不沿用上一次的参数
 }
 
 void MainWindow::saveSettings() {
+    return;         // 参数不再保存（输出文件夹、批量模板、水印设置另行永久保存）
     if (batch_ && bstep_ != 1) return;  // per-file parameters are not the user's defaults
     QSettings q("HaoyangPattern", "PltConverter");
     q.setValue("settingsVersion", 4);
@@ -1713,7 +1716,7 @@ void MainWindow::closeEvent(QCloseEvent* e) {
         QTimer::singleShot(8000, &loop, &QEventLoop::quit);
         loop.exec();
     }
-    saveSession();
+    clearSession();   // 关闭软件后清空任务队列
     saveSettings();
     QMainWindow::closeEvent(e);
 }

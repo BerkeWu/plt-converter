@@ -353,6 +353,7 @@ QWidget* MainWindow::buildBatchAddPanel() {
         if (!ask(tr("清空队列"), tr("确定清空队列中的 %1 个文件吗？").arg(items_.size()), true)) return;
         items_.clear();
         clearSession();
+        resetTaskDefaults();   // 新任务：参数全部恢复默认（输出文件夹、模板、水印设置保留）
         refreshTable(); refreshBatchSummary(); syncUi();
     });
     auto move = [this, selectedIds](int d) {
@@ -462,12 +463,13 @@ QWidget* MainWindow::buildBatchExportPanel() {
             const QString d = QFileDialog::getExistingDirectory(this, tr("选择输出文件夹"));
             if (d.isEmpty()) { bu_.outSource->setChecked(true); return; }
             opts_.outDir = d;
+            QSettings("HaoyangPattern", "PltConverter").setValue("lastOutDir", d);
         }
         syncOptsUi();
     });
     connect(bu_.outChoose, &QPushButton::clicked, this, [this] {
         const QString d = QFileDialog::getExistingDirectory(this, tr("选择输出文件夹"), opts_.outDir);
-        if (!d.isEmpty()) { opts_.outDir = d; bu_.outCustom->setChecked(true); syncOptsUi(); }
+        if (!d.isEmpty()) { opts_.outDir = d; QSettings("HaoyangPattern", "PltConverter").setValue("lastOutDir", d); bu_.outCustom->setChecked(true); syncOptsUi(); }
     });
     connect(bu_.concurrency, &QSpinBox::valueChanged, this, [this](int v) { opts_.concurrency = v; });
     connect(bu_.expStart, &QPushButton::clicked, this, [this] { batchStartExport(false); });
@@ -628,6 +630,15 @@ void MainWindow::setBatchMode(bool on) {
         batchChrome();
         goStep(step_);
     }
+}
+
+void MainWindow::resetTaskDefaults() {
+    const QString out = opts_.outDir;
+    opts_ = BatchOptions();
+    opts_.outDir = out;
+    tmpl_ = State();
+    tmplBefore_ = tmpl_;
+    if (batch_) s_ = tmpl_;
 }
 
 void MainWindow::convertToBatch() {
