@@ -92,6 +92,7 @@ signals:
     void filesAnalyzed();
     void runFinished();
     void p2pRequested();
+    void modeRequested(int mode);                           // 3 加水印, 4 PDF 压缩
     void convertRequested(const QStringList& pltFiles);     // 去水印后进入 PLT 转 PDF（Ctrl+Enter）
 
 protected:

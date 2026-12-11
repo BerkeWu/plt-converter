@@ -149,7 +149,11 @@ QWidget* WatermarkPanel::buildTop() {
     auto* batch = new QPushButton(tr("批量转换"));
     batch->hide();   // 入口合并
     auto* wmBtn = new QPushButton(tr("水印处理"));
+    auto* stampBtn = new QPushButton(tr("加水印"));
+    auto* zipBtn = new QPushButton(tr("PDF 压缩"));
     auto* p2pBtn = new QPushButton(tr("PDF 转 PLT"));
+    connect(stampBtn, &QPushButton::clicked, this, [this] { emit modeRequested(3); });
+    connect(zipBtn, &QPushButton::clicked, this, [this] { emit modeRequested(4); });
     connect(p2pBtn, &QPushButton::clicked, this, [this] { emit p2pRequested(); });
     wmBtn->setProperty("on", true);
     connect(single, &QPushButton::clicked, this, [this] { emit leaveRequested(false); });
@@ -157,6 +161,8 @@ QWidget* WatermarkPanel::buildTop() {
     ml->addWidget(single);
     ml->addWidget(batch);
     ml->addWidget(wmBtn);
+    ml->addWidget(stampBtn);
+    ml->addWidget(zipBtn);
     ml->addWidget(p2pBtn);
     l->addWidget(mode);
     return top;

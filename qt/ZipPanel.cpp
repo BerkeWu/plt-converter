@@ -171,8 +171,8 @@ ZipPanel::ZipPanel(QWidget* parent) : QWidget(parent) {
     h->addWidget(rw);
 
     QSettings q("HaoyangPattern", "PltConverter");
-    const int saved = std::clamp(q.value("zip/level", 1).toInt(), 0, 2);
-    radio_[saved]->setChecked(true);
+    (void)q;
+    radio_[1]->setChecked(true);   // 每次打开新任务压缩程度恢复为「中等」
 
     connect(levels_, &QButtonGroup::idClicked, this, [this](int id) {
         QSettings("HaoyangPattern", "PltConverter").setValue("zip/level", id);
@@ -240,6 +240,7 @@ int ZipPanel::addFiles(const QStringList& in) {
 bool ZipPanel::clearQueue() {
     if (running_) return false;
     files_.clear();
+    radio_[1]->setChecked(true);   // 新任务：压缩程度恢复为「中等」
     status_->setText(QString());
     refreshList();
     cmpKey_.clear(); cmpName_.clear(); cmpOrig_ = 0;

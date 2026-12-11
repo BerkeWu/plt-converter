@@ -126,6 +126,8 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
     void resetTaskDefaults();
+    void clearSingleTask();
+    bool taskLocked_ = false;
     void convertToBatch();   // 单文件 → 批量（保留当前文件与参数）
     MainWindow();
     void loadFile(const QString& path);
@@ -198,6 +200,7 @@ private:
     ZipPanel* zipPanel_ = nullptr;
     QPushButton* modeZip_ = nullptr;
     QPushButton* modeP2p_ = nullptr;
+    QPushButton *delSelBtn_ = nullptr, *clearQueueBtn_ = nullptr;
     class Pdf2PltPage* p2pPage_ = nullptr;
     // construction
     QWidget* buildTopBar();

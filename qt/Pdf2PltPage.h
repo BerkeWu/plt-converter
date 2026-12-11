@@ -83,6 +83,7 @@ private:
     QLabel *fileLabel_, *infoLabel_, *busyLabel_, *autoLabel_, *noteLabel_, *sizeLabel_, *outLabel_;
     QProgressBar* bar_;
     QPushButton *byColBtn_ = nullptr, *byRowBtn_ = nullptr, *ovChip_[5] = {}, *restoreBtn_ = nullptr, *manualOvBtn_ = nullptr;
+    QLabel* usedOvLabel_ = nullptr;
     QPushButton *pickBtn_, *nextBtn_, *saveBtn_, *openBtn_, *toPdfBtn_;
     QSpinBox *rowsSp_, *colsSp_;
     QLineEdit* skipEd_;

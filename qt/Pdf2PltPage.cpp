@@ -147,6 +147,7 @@ Pdf2PltPage::Pdf2PltPage(QWidget* parent) : QWidget(parent) {
         if (!r) { QMessageBox::warning(this, tr("拼合失败"), tr("拼合失败，请检查行列设置。")); return; }
         res_.reset(r.release()); plot_->setResult(res_);
         sizeLabel_->setText(tr("还原尺寸 %1 × %2 mm　·　%3 条线").arg(res_->widthMm, 0, 'f', 0).arg(res_->heightMm, 0, 'f', 0).arg(res_->lines.size()));
+        { const double mm = pages_[0].dpi / 25.4; usedOvLabel_->setText(tr("实际使用的重叠：横 %1 mm，纵 %2 mm").arg(res_->ow2.H / mm, 0, 'f', 1).arg(res_->ow2.V / mm, 0, 'f', 1)); }
         outLabel_->setText(suggestedName()); goStep(2); emit previewReady();
     });
     goStep(0);
@@ -208,8 +209,8 @@ QWidget* Pdf2PltPage::buildGrid() {
     manualOvBtn_ = btn(tr("手动定义重叠区…")); manualOvBtn_->setToolTip(tr("把相邻两张纸叠在一起，拖动橙线让线条重合；右键放大镜")); connect(manualOvBtn_, &QPushButton::clicked, this, &Pdf2PltPage::openOverlapDialog);
     ovHSp_ = new QDoubleSpinBox; ovVSp_ = new QDoubleSpinBox; for (auto* s : {ovHSp_, ovVSp_}) { s->setRange(0, 80); s->setDecimals(1); s->setSuffix(" mm"); }
     ovHSp_->setPrefix(tr("横 ")); ovVSp_->setPrefix(tr("纵 ")); ovl->addWidget(ovHSp_); ovl->addWidget(ovVSp_); l->addWidget(ov); l->addWidget(manualOvBtn_);
-    keepOuterCb_ = new QCheckBox(tr("保留最外圈边距")); keepOuterCb_->setChecked(true); l->addWidget(keepOuterCb_);
-    keepAllCb_ = new QCheckBox(tr("保留页面全部内容")); keepAllCb_->setToolTip(tr("不清除页码、边框、测试框等页面附加内容")); l->addWidget(keepAllCb_);
+    keepOuterCb_ = new QCheckBox(tr("保留最外圈边距")); keepOuterCb_->setChecked(true);
+    keepAllCb_ = new QCheckBox(tr("保留页面全部内容")); keepAllCb_->setToolTip(tr("不清除页码、边框、测试框等页面附加内容"));
     noteLabel_ = note(); l->addWidget(noteLabel_); l->addStretch(1);
     restoreBtn_ = btn(tr("恢复自动排版")); restoreBtn_->setToolTip(tr("放弃手动修改，回到自动识别的行列、跳过页和重叠")); connect(restoreBtn_, &QPushButton::clicked, this, &Pdf2PltPage::restoreAuto); l->addWidget(restoreBtn_);
     auto* again = btn(tr("重新选择 PDF")); connect(again, &QPushButton::clicked, this, [this] { reset(); }); l->addWidget(again);
@@ -230,6 +231,10 @@ QWidget* Pdf2PltPage::buildExport() {
     auto* side = new QWidget; side->setObjectName("side"); side->setFixedWidth(300);
     auto* l = new QVBoxLayout(side); l->setContentsMargins(16, 16, 16, 16); l->setSpacing(8);
     sizeLabel_ = note(); l->addWidget(sizeLabel_);
+    usedOvLabel_ = note(); l->addWidget(usedOvLabel_);
+    l->addWidget(keepOuterCb_); l->addWidget(keepAllCb_);
+    connect(keepOuterCb_, &QCheckBox::toggled, this, [this] { if (ready_ && !busy_ && res_) makePreview(); });
+    connect(keepAllCb_, &QCheckBox::toggled, this, [this] { if (ready_ && !busy_ && res_) makePreview(); });
     l->addWidget(lb(tr("文件名"))); outLabel_ = new QLabel; outLabel_->setWordWrap(true); outLabel_->setStyleSheet("font-weight:600;"); l->addWidget(outLabel_);
     saveBtn_ = pri(tr("保存 PLT…")); connect(saveBtn_, &QPushButton::clicked, this, [this] {
         const QString def = QFileInfo(path_).dir().filePath(suggestedName());

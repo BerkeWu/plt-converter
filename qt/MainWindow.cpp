@@ -380,6 +380,13 @@ QWidget* MainWindow::buildImportPanel() {
     openBtn_ = primaryButton(tr("添加文件…"));
     connect(openBtn_, &QPushButton::clicked, this, &MainWindow::chooseFile);
     l->addWidget(openBtn_);
+    delSelBtn_ = plainButton(tr("删除选中"));
+    delSelBtn_->setToolTip(tr("从队列里删除当前文件（单文件流程里队列只有这一个文件）"));
+    clearQueueBtn_ = plainButton(tr("清空队列"));
+    clearQueueBtn_->setToolTip(tr("清空并开始新的任务，参数恢复默认"));
+    connect(delSelBtn_, &QPushButton::clicked, this, &MainWindow::clearSingleTask);
+    connect(clearQueueBtn_, &QPushButton::clicked, this, &MainWindow::clearSingleTask);
+    l->addWidget(rowOf(delSelBtn_, clearQueueBtn_));
     impDrag_ = noteLabel(tr("也可以把 .plt 文件拖到窗口任意位置。扩展名不区分大小写，支持中文和空格路径。"));
     l->addWidget(impDrag_);
     busy_ = new QProgressBar;
@@ -1085,6 +1092,7 @@ void MainWindow::syncUi() {
     toLayoutBtn_->setEnabled(loadedDoc);
     toLayoutBtn_->setVisible(!batch_);
     openBtn_->setVisible(!batch_);
+    delSelBtn_->setEnabled(raw_ != nullptr && !parsing_); clearQueueBtn_->setEnabled(raw_ != nullptr && !parsing_);
     // in the batch per-file preview the file info is in the header and files are managed in the queue,
     // so the panel only keeps the graphic controls and fits on one screen
     impDrag_->setVisible(!batch_);
@@ -1436,7 +1444,7 @@ void MainWindow::goStep(int step) {
 // ---------------------------------------------------------------- import
 
 void MainWindow::chooseFile() {
-    if (batch_) { batchAddDialog(false); return; }
+    if (batch_) { if (!taskLocked_) batchAddDialog(false); return; }
     const QStringList fs = QFileDialog::getOpenFileNames(this, tr("添加 PLT 文件"), path_.isEmpty() ? QString() : QFileInfo(path_).absolutePath(), tr("PLT 文件 (*.plt *.PLT);;所有文件 (*)"));
     if (fs.isEmpty()) return;
     if (fs.size() == 1) { loadFile(fs.first()); return; }
@@ -1450,6 +1458,7 @@ void MainWindow::dragEnterEvent(QDragEnterEvent* e) {
 
 void MainWindow::dropEvent(QDropEvent* e) {
     if (batch_) {
+        if (taskLocked_) { notify(tr("提示"), tr("同一个任务里不能再添加文件。请先「清空队列」开始新任务。")); return; }
         QStringList all;
         for (const QUrl& u : e->mimeData()->urls()) if (u.isLocalFile()) all << u.toLocalFile();
         addBatchFiles(all);
@@ -1736,6 +1745,7 @@ WatermarkPanel* MainWindow::watermarkPanel() {
     if (!wmPanel_) {
         wmPanel_ = new WatermarkPanel;
         rootStack_->addWidget(wmPanel_);
+        connect(wmPanel_, &WatermarkPanel::modeRequested, this, [this](int mode) { if (mode == 3) showStamp(true); else if (mode == 4) showZip(true); });
         connect(wmPanel_, &WatermarkPanel::p2pRequested, this, [this] { showPdf2Plt(true); });
         connect(wmPanel_, &WatermarkPanel::leaveRequested, this, [this](bool batch) { showWatermark(false); setBatchMode(batch); });
         // 去水印后的 PLT 直接进入 PLT→PDF：一个文件走单文件流程，多个文件走批量转换
@@ -1755,7 +1765,16 @@ void MainWindow::showWatermark(bool on) {
 bool MainWindow::watermarkVisible() const { return wmPanel_ && rootStack_->currentWidget() == wmPanel_; }
 
 StampPanel* MainWindow::stampPanel() {
-    if (!stampPanel_) { stampPanel_ = new StampPanel; rootStack_->addWidget(stampPanel_); }
+    if (!stampPanel_) {
+        stampPanel_ = new StampPanel; rootStack_->addWidget(stampPanel_);
+        connect(stampPanel_, &StampPanel::leaveRequested, this, [this](int mode) {
+            if (mode == 2) { showWatermark(true); return; }
+            if (mode == 4) { showZip(true); return; }
+            if (mode == 5) { showPdf2Plt(true); return; }
+            showStamp(false);
+            setBatchMode(false);
+        });
+    }
     return stampPanel_;
 }
 void MainWindow::showStamp(bool on) {
@@ -1822,3 +1841,13 @@ Pdf2PltPage* MainWindow::pdf2pltPage() { return nullptr; }
 void MainWindow::showPdf2Plt(bool) {}
 bool MainWindow::pdf2pltVisible() const { return false; }
 #endif
+
+void MainWindow::clearSingleTask() {
+    if (parsing_ || batch_) return;
+    s_ = State();        // 新任务：参数恢复默认
+    path_.clear();
+    clearCtx();
+    impInfo_->clear();
+    syncUi();
+    goStep(0);
+}

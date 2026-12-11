@@ -102,6 +102,7 @@ protected:
     void dragEnterEvent(QDragEnterEvent*) override;
     void dropEvent(QDropEvent*) override;
 signals:
+    void leaveRequested(int mode);              // 0 转 PDF, 2 水印处理, 3 加水印, 4 PDF 压缩, 5 PDF 转 PLT
     void done(const QStringList& written);      // after a run finishes (even if some files failed)
 private:
     void refreshList();

@@ -403,7 +403,30 @@ QStringList runStampFlow(const QStringList& files, QWidget* parent, bool forceDi
 
 StampPanel::StampPanel(QWidget* parent) : QWidget(parent) {
     setAcceptDrops(true);
-    auto* h = new QHBoxLayout(this);
+    auto* outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+    {   // 统一顶栏：与其他功能页一致，可以直接切换到别的功能
+        auto* top = new QWidget; top->setObjectName("top"); top->setFixedHeight(52);
+        auto* tl = new QHBoxLayout(top); tl->setContentsMargins(20, 0, 20, 0);
+        auto* logo = new QLabel(tr("好样格式转换")); logo->setObjectName("logo"); tl->addWidget(logo);
+        tl->addStretch(1);
+        auto* mode = new QFrame; mode->setObjectName("mode");
+        auto* ml = new QHBoxLayout(mode); ml->setContentsMargins(3, 3, 3, 3); ml->setSpacing(0);
+        const QString mn[5] = {tr("转 PDF"), tr("水印处理"), tr("加水印"), tr("PDF 压缩"), tr("PDF 转 PLT")};
+        const int code[5] = {0, 2, 3, 4, 5};
+        for (int i = 0; i < 5; ++i) {
+            auto* b = new QPushButton(mn[i]);
+            if (i == 2) b->setProperty("on", true);
+            else connect(b, &QPushButton::clicked, this, [this, c = code[i]] { emit leaveRequested(c); });
+            ml->addWidget(b);
+        }
+        tl->addWidget(mode);
+        outer->addWidget(top);
+    }
+    auto* body = new QWidget;
+    outer->addWidget(body, 1);
+    auto* h = new QHBoxLayout(body);
     auto* left = new QVBoxLayout;
     auto* hint = new QLabel(tr("把 PDF 拖进来，或点「添加文件」。给每个文件加同一个水印，矢量轮廓写进页面内容，"
                                "WPS / Acrobat 的「删除水印」识别不到它（不是文字、不是水印注释/图层/独立对象）。"));

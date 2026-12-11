@@ -367,6 +367,7 @@ QWidget* MainWindow::buildBatchAddPanel() {
         if (items_.isEmpty()) return;
         if (!ask(tr("清空队列"), tr("确定清空队列中的 %1 个文件吗？").arg(items_.size()), true)) return;
         items_.clear();
+        taskLocked_ = false;
         clearSession();
         resetTaskDefaults();   // 新任务：参数全部恢复默认（输出文件夹、模板、水印设置保留）
         refreshTable(); refreshBatchSummary(); syncUi();
@@ -727,6 +728,7 @@ void MainWindow::goBatchStep(int step) {
         step = 2;  // results of the automatic layout are missing: compute them first
     }
     commitBatchEditing();
+    if (step >= 1 && !items_.isEmpty()) taskLocked_ = true;   // 同一个任务里不再添加文件；清空队列开始新任务
     const int prev = bstep_;
     if (prev == 3) resumeCur_ = cur_;
     bstep_ = step;
@@ -992,6 +994,8 @@ void MainWindow::refreshBatchSummary() {
         bu_.scanBar->setRange(0, 0);
     }
     if (bu_.toTemplate) bu_.toTemplate->setEnabled(valid > 0 && scanPending_ == 0);
+    if (items_.isEmpty()) taskLocked_ = false;
+    if (bu_.addFiles) { bu_.addFiles->setEnabled(!taskLocked_); bu_.addFolder->setEnabled(!taskLocked_); }
     if (bu_.expSummary && !exporting_ && !haveExportResult_) {
         bu_.expSummary->setText(tr("共 %1 个文件 · %2 页<br>纸张约 %3 ㎡ · 预计约 %4 秒").arg(valid).arg(pages).arg(area, 0, 'f', 2).arg(secs));
     }
