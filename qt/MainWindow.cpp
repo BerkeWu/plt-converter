@@ -158,7 +158,7 @@ QString exportJob(std::shared_ptr<const plt::Document> doc, layout::Params p, QV
     try {
         layout::Plan plan = layout::buildPlan(*doc, p);
         layout::Plan sub;
-        sub.pageW = plan.pageW; sub.pageH = plan.pageH; sub.rasterDpi = plan.rasterDpi;
+        sub.pageW = plan.pageW; sub.pageH = plan.pageH; sub.rasterDpi = plan.rasterDpi; sub.strokeNumbers = plan.strokeNumbers; sub.shuffle = plan.shuffle;
         for (int i : pages)
             if (i >= 0 && i < int(plan.pages.size())) sub.pages.push_back(std::move(plan.pages[i]));
         if (sub.pages.empty()) return QObject::tr("没有可导出的页面");
@@ -489,6 +489,10 @@ QWidget* MainWindow::buildLayoutPanel() {
     l->addWidget(noteLabel(tr("开启后整个图形输出为一页（页面 = 图形 + 2×边距），纸张与方向置灰；不输出页码、重叠区和对位标记。")));
     addSwitch(tr("页码与标识"), pageNoSw_, [](State& s, bool v) { s.pageNumbers = v; });
     l->addWidget(noteLabel(tr("页码为大号加粗、带边框、80% 透明度。横向纸张在每页左上角，竖向纸张在底部中间；顶部/底部固定水印始终输出。")));
+    addSwitch(tr("页码用线条绘制"), strokeNumSw_, [](State& s, bool v) { s.strokeNumbers = v; });
+    l->addWidget(noteLabel(tr("页码和示意图格号画成线条（PDF 中没有数字文字，不可被选中或搜索），新增数据很小。")));
+    addSwitch(tr("打乱页序"), shuffleSw_, [](State& s, bool v) { s.shuffle = v; });
+    l->addWidget(noteLabel(tr("PDF 内页面顺序随机打乱（每次导出不同），页码仍为正确的行列号；示意图放在第一页。行列对照表加密写入 PDF，供本软件日后读回。")));
     addSwitch(tr("页码旁附加文件名（≤20 字）"), fileTagSw_, [](State& s, bool v) { s.fileTag = v; });
     fileTagRow_ = fileTagSw_->parentWidget();      // batch mode has its own switch in 批量选项
     addSwitch(tr("拼接对位标记"), alignSw_, [](State& s, bool v) { s.alignMarks = v; });
@@ -1064,6 +1068,8 @@ void MainWindow::syncUi() {
     marginSlider_->setEnabled(!single);
     setSw(singleSw_, s_.singlePage);
     setSw(pageNoSw_, s_.pageNumbers); pageNoSw_->setEnabled(!single);
+    setSw(strokeNumSw_, s_.strokeNumbers); strokeNumSw_->setEnabled(!single && s_.pageNumbers);
+    setSw(shuffleSw_, s_.shuffle); shuffleSw_->setEnabled(!single && s_.pageNumbers);
     setSw(alignSw_, s_.alignMarks); alignSw_->setEnabled(!single);
     setSw(fileTagSw_, s_.fileTag); fileTagSw_->setEnabled(!single);
     fileTagRow_->setVisible(!batch_);
@@ -1603,6 +1609,8 @@ void MainWindow::loadSettings() {
     const bool v4 = q.value("settingsVersion", 1).toInt() >= 4;
     if (v4) n.margin = std::clamp(q.value("margin", n.margin).toDouble(), 0.0, 30.0);
     n.pageNumbers = q.value("pageNumbers", n.pageNumbers).toBool();
+    n.strokeNumbers = q.value("strokeNumbers", n.strokeNumbers).toBool();
+    n.shuffle = q.value("shuffle", n.shuffle).toBool();
     n.calibBox = q.value("calibBox", n.calibBox).toBool();
     n.alignMarks = q.value("alignMarks", n.alignMarks).toBool();
     const bool v2 = q.value("settingsVersion", 1).toInt() >= 2;   // v1 stored 「拼接效果图」 = off as a side effect; the default is now on
@@ -1625,6 +1633,8 @@ void MainWindow::saveSettings() {
     q.setValue("alignColor", s_.alignColor.name());
     q.setValue("margin", s_.margin);
     q.setValue("pageNumbers", s_.pageNumbers);
+    q.setValue("strokeNumbers", s_.strokeNumbers);
+    q.setValue("shuffle", s_.shuffle);
     q.setValue("calibBox", s_.calibBox);
     q.setValue("alignMarks", s_.alignMarks);
     q.setValue("overview", s_.overview);

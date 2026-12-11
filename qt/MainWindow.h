@@ -374,6 +374,7 @@ private:
     QCheckBox* autoOrient_ = nullptr;
     QSlider* marginSlider_ = nullptr;
     ToggleSwitch* fileTagSw_ = nullptr;
+    ToggleSwitch *strokeNumSw_ = nullptr, *shuffleSw_ = nullptr;
     QWidget* fileTagRow_ = nullptr;
     QDoubleSpinBox *marginSpin_ = nullptr, *lineWidthSpin_ = nullptr, *calibSpin_ = nullptr, *xSpin_ = nullptr, *ySpin_ = nullptr;
     ToggleSwitch *singleSw_ = nullptr, *pageNoSw_ = nullptr, *calibSw_ = nullptr, *overviewSw_ = nullptr, *alignSw_ = nullptr, *blankSw_ = nullptr, *vectorSw_ = nullptr;

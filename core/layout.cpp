@@ -130,7 +130,7 @@ void addMarks(Page& pg, const Params& p, bool portrait, bool numberOnThisPage) {
     if (numberOnThisPage && p.pageNumbers) {
         double x0, y0, x1, y1;
         numberBox(pg, p, portrait, x0, y0, x1, y1);
-        Text t; t.utf8 = pg.label; t.sizePt = kNumPt; t.bold = t.boxed = true; t.alpha = kNumAlpha;
+        Text t; t.utf8 = pg.label; t.sizePt = kNumPt; t.bold = t.boxed = true; t.alpha = kNumAlpha; t.num = true;
         t.center = portrait;
         t.x = portrait ? pg.w / 2 : x0 + kBoxPadMm;
         t.y = y1 - kBoxPadMm;  // baseline
@@ -179,6 +179,7 @@ Page makeOverview(const plt::Document& doc, const Params& p, const Plan& plan) {
             rect.pts = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}, {x0, y0}};
             pg.paths.push_back(rect);
             addText(pg, std::to_string(r + 1) + "-" + std::to_string(c + 1), (x0 + x1) / 2 - 0, y0 + 5, 7, true, 0.6);
+            pg.texts.back().num = true;
         }
     // pattern (scaled)
     const double bx = doc.bounds.minX, by = doc.bounds.maxY;
@@ -204,6 +205,8 @@ Page makeOverview(const plt::Document& doc, const Params& p, const Plan& plan) {
 Plan buildPlan(const plt::Document& doc, const Params& p) {
     Plan plan;
     plan.rasterDpi = p.rasterDpi;
+    plan.strokeNumbers = p.strokeNumbers;
+    plan.shuffle = p.shuffle && p.pageNumbers && !p.singlePage;
     const bool single = p.singlePage;
     const double w = doc.bounds.w(), h = doc.bounds.h();
     const double offX = single ? 0 : p.offX, offY = single ? 0 : p.offY;

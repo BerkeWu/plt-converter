@@ -82,13 +82,13 @@ QWidget* hbox(std::initializer_list<QWidget*> ws, int spacing = 6) {
 // The layout parameters a template carries (everything the user can set per file except position / import-stage edits).
 bool layoutEqual(const State& a, const State& b) {
     return a.paper == b.paper && a.margin == b.margin && a.singlePage == b.singlePage &&
-           a.pageNumbers == b.pageNumbers && a.calibBox == b.calibBox && a.alignMarks == b.alignMarks && a.overview == b.overview &&
+           a.pageNumbers == b.pageNumbers && a.strokeNumbers == b.strokeNumbers && a.shuffle == b.shuffle && a.calibBox == b.calibBox && a.alignMarks == b.alignMarks && a.overview == b.overview &&
            a.keepBlank == b.keepBlank && a.vectorExport == b.vectorExport && a.calibCm == b.calibCm && a.lineWidth == b.lineWidth && a.origColor == b.origColor &&
            a.color == b.color && a.alignColor == b.alignColor && a.autoOrient == b.autoOrient;
 }
 void copyLayout(State& dst, const State& src) {
     dst.paper = src.paper; dst.margin = src.margin; dst.singlePage = src.singlePage;
-    dst.pageNumbers = src.pageNumbers; dst.calibBox = src.calibBox; dst.alignMarks = src.alignMarks; dst.overview = src.overview;
+    dst.pageNumbers = src.pageNumbers; dst.strokeNumbers = src.strokeNumbers; dst.shuffle = src.shuffle; dst.calibBox = src.calibBox; dst.alignMarks = src.alignMarks; dst.overview = src.overview;
     dst.keepBlank = src.keepBlank; dst.vectorExport = src.vectorExport; dst.calibCm = src.calibCm; dst.lineWidth = src.lineWidth; dst.origColor = src.origColor;
     dst.color = src.color; dst.alignColor = src.alignColor; dst.autoOrient = src.autoOrient; dst.landscape = src.landscape;
 }

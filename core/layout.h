@@ -24,6 +24,10 @@ struct Params {
                               // this line carries the overlap pattern printed outside the frame (see tileGeometry below)
     double offX = 0, offY = 0;  // graph offset inside the page grid (mm, >= 0)
     bool pageNumbers = true;
+    bool strokeNumbers = false;  // page numbers (and the overview's cell labels) drawn as line strokes instead of font text: the PDF then holds no
+                                  // number text for other software to read (qt/PdfExporterQt.cpp, core/numglyph.h)
+    bool shuffle = false;        // PDF pages written in random order (overview first); the printed numbers still say where a sheet goes.
+                                  // Only takes effect together with page numbers; the real row/column list travels in the PDF info dictionary
     bool calibBox = true;    // 5x5 cm square, first page only
     double calibSize = 50;
     bool alignMarks = true;  // registration frame: 4 dashed lines edge to edge + one "+" per frame corner
@@ -64,6 +68,7 @@ constexpr double kBoxPadMm = 2.0, kCapRatio = 0.75, kPtMm = 0.3528;
 struct Text {
     std::string utf8; double x = 0, y = 0, sizePt = 8; bool center = false; double r = 0, g = 0, b = 0;
     bool bold = false, boxed = false; double alpha = 1;
+    bool num = false;           // a row-col number label (digits and '-'): drawn with the stroke font when Plan::strokeNumbers
 };
 
 struct Page {
@@ -90,6 +95,8 @@ struct Plan {
     int blankPages = 0;
     int effectivePages = 0;            // non-empty pages (what the user must print/assemble)
     bool calibCollision = false;
+    bool strokeNumbers = false;        // copied from Params
+    bool shuffle = false;              // copied from Params (already ANDed with pageNumbers && !singlePage)
     std::vector<Page> pages;           // output order (overview last if enabled); skipEmpty applied
     std::vector<std::pair<int, int>> recoverable;   // (row,col) of pages skipped by skipEmpty whose margin strip still
                                                      // has real pattern content (not truly blank) - candidates the UI can

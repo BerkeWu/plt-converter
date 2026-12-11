@@ -17,6 +17,8 @@ struct State {
     double margin = 10;       // mm: sheet edge -> 拼接框/页边距线 = the whole strip outside the frame carries overlap pattern
     double offX = 0, offY = 0;
     bool singlePage = false, pageNumbers = true, calibBox = true, alignMarks = true, overview = true, keepBlank = false;
+    bool strokeNumbers = true;  // 页码用线条绘制（PDF 里没有页码文字）；2026-12-11 起默认打开
+    bool shuffle = true;        // 打乱 PDF 页序（页面上的页码照常用于拼接）；默认打开
     bool vectorExport = true;   // 导出矢量 PDF：默认打开（用户 12-09 要求）；关闭后导出按 300dpi 栅格化，防止被逆向转回可编辑的矢量纸样
     QColor alignColor = QColor("#2563EB");   // 拼接对位标记颜色（默认蓝色）
     double calibCm = 5, lineWidth = 0.1;   // 校准框 5 cm, 线宽 0.1 mm
@@ -36,7 +38,7 @@ struct State {
         return paper == o.paper && landscape == o.landscape && autoOrient == o.autoOrient && margin == o.margin &&
                offX == o.offX && offY == o.offY && singlePage == o.singlePage &&
                pageNumbers == o.pageNumbers && calibBox == o.calibBox && alignMarks == o.alignMarks &&
-               overview == o.overview && keepBlank == o.keepBlank && vectorExport == o.vectorExport && calibCm == o.calibCm && lineWidth == o.lineWidth &&
+               overview == o.overview && keepBlank == o.keepBlank && strokeNumbers == o.strokeNumbers && shuffle == o.shuffle && vectorExport == o.vectorExport && calibCm == o.calibCm && lineWidth == o.lineWidth &&
                fileTag == o.fileTag && blanked == o.blanked && color == o.color && alignColor == o.alignColor && origColor == o.origColor && ignoreFrame == o.ignoreFrame && rot == o.rot &&
                mirror == o.mirror && hasSel == o.hasSel && sel == o.sel && selClip == o.selClip;
     }
@@ -57,6 +59,8 @@ inline layout::Params toParams(const State& s) {
     p.offY = s.offY;
     p.singlePage = s.singlePage;
     p.pageNumbers = s.pageNumbers;
+    p.strokeNumbers = s.strokeNumbers;
+    p.shuffle = s.shuffle;
     p.calibBox = s.calibBox;
     p.calibSize = s.calibCm * 10;
     p.alignMarks = s.alignMarks;
@@ -80,7 +84,7 @@ inline QJsonObject stateToJson(const State& s) {
     o["paper"] = s.paper; o["landscape"] = s.landscape; o["autoOrient"] = s.autoOrient;
     o["margin"] = s.margin; o["offX"] = s.offX; o["offY"] = s.offY;
     o["singlePage"] = s.singlePage; o["pageNumbers"] = s.pageNumbers; o["calibBox"] = s.calibBox;
-    o["alignMarks"] = s.alignMarks; o["overview"] = s.overview; o["keepBlank"] = s.keepBlank; o["vectorExport"] = s.vectorExport;
+    o["alignMarks"] = s.alignMarks; o["overview"] = s.overview; o["keepBlank"] = s.keepBlank; o["vectorExport"] = s.vectorExport; o["strokeNumbers"] = s.strokeNumbers; o["shuffle"] = s.shuffle;
     o["calibCm"] = s.calibCm; o["lineWidth"] = s.lineWidth; o["fileTag"] = s.fileTag;
     o["blanked"] = QJsonArray::fromStringList(s.blanked);
     o["color"] = s.color.name(); o["alignColor"] = s.alignColor.name(); o["origColor"] = s.origColor;
@@ -104,6 +108,7 @@ inline State stateFromJson(const QJsonObject& o) {
     s.singlePage = boo("singlePage", s.singlePage); s.pageNumbers = boo("pageNumbers", s.pageNumbers);
     s.calibBox = boo("calibBox", s.calibBox); s.alignMarks = boo("alignMarks", s.alignMarks);
     s.overview = boo("overview", s.overview); s.keepBlank = boo("keepBlank", s.keepBlank);
+    s.strokeNumbers = boo("strokeNumbers", true); s.shuffle = boo("shuffle", true);   // 旧模板没有这两个键：按新默认处理
     s.vectorExport = boo("vectorExport", true);   // 旧模板没有这个键：按新默认（矢量导出）处理
     // 旧模板里可能还有 "safeOuterMargin" 键（第 26 轮的开关），忽略即可：第 27 轮起这是强制行为，没有开关
     s.calibCm = num("calibCm", s.calibCm); s.lineWidth = num("lineWidth", s.lineWidth);
