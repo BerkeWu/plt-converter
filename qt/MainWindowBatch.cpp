@@ -332,7 +332,22 @@ QWidget* MainWindow::buildBatchAddPanel() {
     l->addWidget(bu_.toTemplate);
     connect(bu_.addFiles, &QPushButton::clicked, this, [this] { batchAddDialog(false); });
     connect(bu_.addFolder, &QPushButton::clicked, this, [this] { batchAddDialog(true); });
-    connect(bu_.toTemplate, &QPushButton::clicked, this, [this] { goBatchStep(1); });
+    connect(bu_.toTemplate, &QPushButton::clicked, this, [this] {
+        if (items_.size() == 1 && !exporting_ && !parsing_ && items_[0]->valid()) {
+            // 入口合并：只添加了 1 个文件时按单文件流程处理
+            const QString path = items_[0]->path;
+            items_.clear();
+            clearSession();
+            resetTaskDefaults();
+            refreshTable(); refreshBatchSummary();
+            setBatchMode(false);
+            auto conn = std::make_shared<QMetaObject::Connection>();
+            *conn = connect(this, &MainWindow::loaded, this, [this, conn](bool ok) { disconnect(*conn); if (ok) goStep(1); });
+            loadFile(path);
+            return;
+        }
+        goBatchStep(1);
+    });
     connect(bu_.selAll, &QPushButton::clicked, this, [this] { bu_.table->selectAll(); });
     connect(bu_.invSel, &QPushButton::clicked, this, [this] {
         for (int r = 0; r < bu_.table->topLevelItemCount(); ++r) { auto* it = bu_.table->topLevelItem(r); it->setSelected(!it->isSelected()); }
