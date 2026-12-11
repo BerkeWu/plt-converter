@@ -14,6 +14,7 @@ jobs:
           host: windows
           target: desktop
           arch: win64_msvc2019_64
+          modules: 'qtpdf'
           cache: true
       - name: Install QPDF (vcpkg)
         shell: pwsh
