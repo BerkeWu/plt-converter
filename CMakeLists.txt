@@ -99,6 +99,18 @@ if(Qt6_FOUND)
   target_link_libraries(test_exporter pltcore Qt6::Gui)
 endif()
 
+# PDF -> PLT restoration core (Qt-free) + Qt PDF renderer
+add_library(pltp2p core/p2p/p2p.cpp core/p2p/p2p_prep.cpp)
+target_include_directories(pltp2p PUBLIC core/p2p)
+find_package(Qt6 COMPONENTS Pdf QUIET)
+if(Qt6_FOUND AND Qt6Pdf_FOUND)
+  add_library(pltp2pqt STATIC qt/p2p_qtpdf.cpp)
+  target_include_directories(pltp2pqt PUBLIC qt)
+  target_link_libraries(pltp2pqt PUBLIC pltp2p Qt6::Gui Qt6::Pdf)
+  add_executable(p2p_pdf_test tests/p2p_pdf_test.cpp)
+  target_link_libraries(p2p_pdf_test pltp2pqt Qt6::Core)
+endif()
+
 if(Qt6_FOUND)
   find_package(Qt6 COMPONENTS Test QUIET)
   add_library(pltgui STATIC qt/BatchCore.cpp qt/MainWindowBatch.cpp qt/BatchWidgets.h qt/MainWindow.cpp qt/CanvasWidget.cpp qt/PageRender.cpp qt/PdfExporterQt.cpp)
