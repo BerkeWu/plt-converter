@@ -54,6 +54,11 @@ int main(int argc, char** argv) {
         CHECK(p.recognised() && p.pageCount() == 7, "7 pages");
         const QString out = tmp.path() + "/a.plt";
         CHECK(!p.generate(out).isEmpty() && QFile(out).size() > 100, "PLT written");
+        if (const QByteArray d = qgetenv("PLT_SHOT_DIR"); !d.isEmpty()) {
+            p.resize(1280, 760); p.show(); p.grab().save(QString::fromUtf8(d) + "/p2p_s2.png");
+            p.previewForTest(); QEventLoop l; QObject::connect(&p, &Pdf2PltPage::previewReady, &l, &QEventLoop::quit); QTimer::singleShot(60000, &l, &QEventLoop::quit); l.exec();
+            p.grab().save(QString::fromUtf8(d) + "/p2p_s3.png");
+        }
     }
     {
         Pdf2PltPage p;
