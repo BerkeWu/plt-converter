@@ -240,21 +240,26 @@ int main(int argc, char** argv) {
         CHECK(contentIdx >= 0 && autoBlankIdx >= 0, "canvas click test: found both a content cell and an auto-blank cell");
         const auto cm = w.lastPlan().meta[contentIdx];
         const QPoint cp = canvas->testCellCenter(cm.row, cm.col);
-        QTest::mousePress(canvas, Qt::LeftButton, {}, cp);
-        QTest::mouseRelease(canvas, Qt::LeftButton, {}, cp);
+        QTest::mouseClick(canvas, Qt::LeftButton, {}, cp);
         waitPlan(w);
-        CHECK(w.state().blanked.contains(cm.label), "clicking a content tile on the layout canvas blanks it");
-        QTest::mousePress(canvas, Qt::LeftButton, {}, cp);
-        QTest::mouseRelease(canvas, Qt::LeftButton, {}, cp);
+        CHECK(!w.state().blanked.contains(cm.label), "a single click on a content tile does nothing (no accidental blanking)");
+        QTest::mouseDClick(canvas, Qt::LeftButton, {}, cp);
         waitPlan(w);
-        CHECK(!w.state().blanked.contains(cm.label), "clicking the now-blank tile again restores it");
+        CHECK(w.state().blanked.contains(cm.label), "double-clicking a content tile on the layout canvas blanks it");
+        QTest::mouseClick(canvas, Qt::LeftButton, {}, cp);
+        waitPlan(w);
+        CHECK(w.state().blanked.contains(cm.label), "a single click on the blank tile does not restore it");
+        QTest::mouseDClick(canvas, Qt::LeftButton, {}, cp);
+        waitPlan(w);
+        CHECK(!w.state().blanked.contains(cm.label), "double-clicking the now-blank tile restores it");
         const auto am = w.lastPlan().meta[autoBlankIdx];
-        const QStringList before = w.state().blanked;
         const QPoint ap = canvas->testCellCenter(am.row, am.col);
-        QTest::mousePress(canvas, Qt::LeftButton, {}, ap);
-        QTest::mouseRelease(canvas, Qt::LeftButton, {}, ap);
+        QTest::mouseDClick(canvas, Qt::LeftButton, {}, ap);
         waitPlan(w);
-        CHECK(w.state().blanked == before, "clicking an auto-blank tile (nothing to toggle) does nothing");
+        CHECK(w.state().blanked.contains(am.label), "double-clicking an auto-blank tile keeps that page (manual restore)");
+        QTest::mouseDClick(canvas, Qt::LeftButton, {}, ap);
+        waitPlan(w);
+        CHECK(!w.state().blanked.contains(am.label), "double-clicking it again returns it to automatic");
         w.goStep(2);
     }
     // --- frame detection on a DZ file ---

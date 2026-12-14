@@ -829,7 +829,12 @@ QWidget* MainWindow::buildCanvasPage() {
     });
     connect(canvas_, &CanvasWidget::cellClicked, this, [this](int row, int col) {
         for (int i = 0; i < meta_.size(); ++i)
-            if (meta_[i].row == row && meta_[i].col == col) { setPagesBlank({i}, !meta_[i].manual); return; }
+            if (meta_[i].row == row && meta_[i].col == col) {
+                if (meta_[i].manual) setPagesBlank({i}, false);                       // manually blanked / kept -> back to automatic
+                else if (meta_[i].empty) setLabelsBlank({meta_[i].label}, true);       // auto-blank page: keep it (manual restore)
+                else setPagesBlank({i}, true);                                         // page with content -> blank it
+                return;
+            }
         // not in meta_: the canvas only allows this click on a skipped-but-recoverable cell, so bring it back
         setLabelsBlank({QStringLiteral("%1-%2").arg(row + 1).arg(col + 1)}, true);
     });
@@ -1180,7 +1185,7 @@ void MainWindow::updateInfoLabels() {
     fileInfo_->setTextFormat(Qt::RichText);
     if (batch_) { cvHint_->clear(); return; }   // the batch column is narrow: no room for the hint
     cvHint_->setText(step_ == 0 ? tr("滚轮缩放 · 右键平移")
-                                : tr("拖拽移动图形 · 方向键微调 · 点击纸样格可删除/恢复"));
+                                : tr("拖拽移动图形 · 方向键微调 · 双击纸样格可设为空白/恢复"));
 }
 
 // ---------------------------------------------------------------- planning

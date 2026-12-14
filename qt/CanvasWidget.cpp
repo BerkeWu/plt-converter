@@ -83,10 +83,9 @@ int CanvasWidget::clickableCellAt(const QPointF& worldMm, bool& blankIt) const {
     const int key = cellAt(worldMm);
     if (key < 0) return -1;
     const bool exists = grid_.allPresent || grid_.present.contains(key);
-    if (!exists) return grid_.recoverable.contains(key) ? key : -1;   // skipped but has strip content: click brings it back
-    const bool blank = grid_.blank.contains(key), manual = grid_.manual.contains(key);
-    if (blank && !manual) return -1;   // auto-empty, nothing to blank or restore here
-    blankIt = !blank;                  // has content -> clicking blanks it; manually blanked -> clicking restores it
+    if (!exists) { blankIt = false; return key; }   // skipped to save paper (with or without strip content): double-click brings it back
+    const bool blank = grid_.blank.contains(key);
+    blankIt = !blank;                  // has content -> double-click blanks it; blank (manual or auto-empty) -> double-click restores it
     return key;
 }
 
@@ -303,7 +302,7 @@ void CanvasWidget::paintEvent(QPaintEvent*) {
                     p.drawText(cell.topLeft() + QPointF(6, 16), grid_.singlePage ? tr("单页") : QStringLiteral("%1-%2").arg(r + 1).arg(c + 1));
                     if (!show) {
                         p.setPen(QColor("#8A9796"));
-                        p.drawText(cell, Qt::AlignCenter, (manual || recoverable) ? tr("空白·点击恢复") : tr("空白"));
+                        p.drawText(cell, Qt::AlignCenter, tr("空白·双击恢复"));
                     }
                 }
                 if (r == hiR_ && c == hiC_) { p.setPen(QPen(QColor("#0B7A70"), 2.5)); p.setBrush(Qt::NoBrush); p.drawRect(cell); }
@@ -407,13 +406,22 @@ void CanvasWidget::mouseMoveEvent(QMouseEvent* e) {
     }
 }
 
+void CanvasWidget::mouseDoubleClickEvent(QMouseEvent* e) {
+    if (e->button() == Qt::LeftButton && view_ && mode_ == Layout && !space_) {
+        bool blankIt = false;
+        const int key = clickableCellAt(toWorld(e->position()), blankIt);
+        if (key >= 0) { drag_ = None; emit cellClicked(key / 10000, key % 10000); return; }
+    }
+    QWidget::mouseDoubleClickEvent(e);
+}
+
 void CanvasWidget::mouseReleaseEvent(QMouseEvent* e) {
     if (drag_ == Move) {
         const QPointF moved = e->position() - dragStartScreen_;
         bool blankIt = false;
         const int key = moved.manhattanLength() <= 4 ? clickableCellAt(toWorld(e->position()), blankIt) : -1;
-        if (key >= 0) emit cellClicked(key / 10000, key % 10000);
-        else emit offsetEdited(off_, true);
+        // a plain single click on a cell does nothing (blank / restore is a double-click, to avoid accidental edits)
+        if (key < 0) emit offsetEdited(off_, true);
     }
     if (drag_ != None) setCursor(selectTool_ ? Qt::CrossCursor : Qt::ArrowCursor);
     drag_ = None;

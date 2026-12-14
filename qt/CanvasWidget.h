@@ -65,7 +65,7 @@ public slots:
 signals:
     void dragBegan();
     void offsetEdited(QPointF mm, bool final);
-    void cellClicked(int row, int col);   // layout mode: plain click (no real drag) on a blankable/restorable grid cell
+    void cellClicked(int row, int col);   // layout mode: double-click on a blankable/restorable grid cell
     void nudged(double dx, double dy);
     void selectionEdited(bool has, QRectF uv, bool final);
     void cursorMm(QPointF uv, bool inside);
@@ -76,6 +76,7 @@ protected:
     void paintEvent(QPaintEvent*) override;
     void resizeEvent(QResizeEvent*) override;
     void mousePressEvent(QMouseEvent*) override;
+    void mouseDoubleClickEvent(QMouseEvent*) override;
     void mouseMoveEvent(QMouseEvent*) override;
     void mouseReleaseEvent(QMouseEvent*) override;
     void wheelEvent(QWheelEvent*) override;
