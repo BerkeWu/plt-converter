@@ -77,6 +77,7 @@ struct Page {
     int row = -1, col = -1;
     bool overview = false;
     bool empty = false;         // contains no pattern line
+    bool keptBlank = false;     // display info only: a naturally auto-skippable (empty) page the user chose to keep
     bool manual = false;        // user manually overrode this page's presence (never skipped, even when empty):
                                  // forces it blank if it had content, forces it kept (with whatever it naturally has,
                                  // typically only its margin strip) if it was auto-skippable

@@ -257,6 +257,11 @@ int main(int argc, char** argv) {
         QTest::mouseDClick(canvas, Qt::LeftButton, {}, ap);
         waitPlan(w);
         CHECK(w.state().blanked.contains(am.label), "double-clicking an auto-blank tile keeps that page (manual restore)");
+        {
+            bool kept = false;
+            for (const auto& m : w.lastPlan().meta) if (m.label == am.label) kept = m.keptBlank && m.manual;
+            CHECK(kept, "the kept page is reported as 'kept blank' (so the canvas shows it as kept, not as grey blank)");
+        }
         QTest::mouseDClick(canvas, Qt::LeftButton, {}, ap);
         waitPlan(w);
         CHECK(!w.state().blanked.contains(am.label), "double-clicking it again returns it to automatic");

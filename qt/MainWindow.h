@@ -44,6 +44,7 @@ class ZipPanel;
 struct PageMeta {
     int row = -1, col = -1;
     bool overview = false, empty = false, manual = false;   // manual: set to blank by the user
+    bool keptBlank = false;                                   // manual: an empty (auto-skippable) page the user chose to keep
     double w = 0, h = 0;
     QString label;
 };

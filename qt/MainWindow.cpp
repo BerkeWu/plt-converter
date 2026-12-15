@@ -129,7 +129,7 @@ PlanResult computePlan(quint64 gen, std::shared_ptr<const plt::Document> doc, la
         for (int i = 0; i < n; ++i) {
             const auto& pg = plan.pages[i];
             PageMeta m;
-            m.row = pg.row; m.col = pg.col; m.overview = pg.overview; m.empty = pg.empty; m.manual = pg.manual; m.w = pg.w; m.h = pg.h;
+            m.row = pg.row; m.col = pg.col; m.overview = pg.overview; m.empty = pg.empty; m.manual = pg.manual; m.keptBlank = pg.keptBlank; m.w = pg.w; m.h = pg.h;
             m.label = QString::fromUtf8(pg.label.c_str());
             r.meta.push_back(m);
             if (i < 150) r.thumbs.push_back(renderPageThumb(pg, 300, plan.calibCollision && pg.label == "1-1"));
@@ -1053,6 +1053,7 @@ void MainWindow::updateGridLocal() {
                 g.present.insert(key);
                 if (m.empty) g.blank.insert(key);
                 if (m.manual) g.manual.insert(key);
+                if (m.keptBlank) g.kept.insert(key);
             }
             g.recoverable = last_.recoverable;
         }
@@ -1248,7 +1249,11 @@ void MainWindow::updateTip() {
         t = tr("单页输出 · 页面 %1 × %2 mm").arg(last_.pageW, 0, 'f', 1).arg(last_.pageH, 0, 'f', 1);
     } else {
         t = tr("共 %1 页（%2×%3）").arg(last_.effective).arg(last_.nx).arg(last_.ny);
-        if (last_.blank > 0 && !s_.keepBlank) t += tr(" · 空白 %1 页不输出").arg(last_.blank);
+        int manualEmpty = 0, keptN = 0;
+        for (const auto& m : meta_) if (m.manual && m.empty) { ++manualEmpty; if (m.keptBlank) ++keptN; }
+        const int autoBlankN = std::max(0, last_.blank - manualEmpty);   // manually blanked / kept pages are always output
+        if (autoBlankN > 0 && !s_.keepBlank) t += tr(" · 空白 %1 页不输出").arg(autoBlankN);
+        if (keptN > 0) t += tr(" · 手动保留空白页 %1 页（会输出）").arg(keptN);
         if (s_.overview) t += tr(" · 另含拼接效果图 1 页");
         if (last_.orientEvaluated && last_.oc.portraitPages != last_.oc.landscapePages) {
             const bool landscapeBetter = last_.oc.landscapePages < last_.oc.portraitPages;
@@ -1285,11 +1290,12 @@ void MainWindow::updateSummary() {
         t = tr("纸张 <b>%1 %2</b><br>网格 %3 × %4 · 有效页 <b>%5</b> 页").arg(s_.paper, s_.landscape ? tr("横向") : tr("竖向")).arg(last_.nx).arg(last_.ny).arg(last_.effective);
         // manual pages split both ways: forced blank (still empty, content cleared) vs forced kept (an auto-skippable
         // page the user clicked back in - it now actually prints, so it's not "blank" even though `manual` is set).
-        int manualBlankN = 0, manualKeptN = 0;
-        for (const auto& m : meta_) if (m.manual) { if (m.empty) ++manualBlankN; else ++manualKeptN; }
-        const int autoBlank = std::max(0, last_.blank - manualBlankN);
+        int manualBlankN = 0, manualKeptN = 0, keptBlankN = 0;
+        for (const auto& m : meta_) if (m.manual) { if (m.empty) { if (m.keptBlank) ++keptBlankN; else ++manualBlankN; } else ++manualKeptN; }
+        const int autoBlank = std::max(0, last_.blank - manualBlankN - keptBlankN);
         if (autoBlank > 0) t += tr("<br>空白页 %1 页（%2）").arg(autoBlank).arg(s_.keepBlank ? tr("已包含在 PDF 中，可在预览取消勾选") : tr("不输出"));
         if (manualBlankN > 0) t += tr("<br>手动设为空白页 %1 页（保留页码和对位标记，可在预览取消勾选）").arg(manualBlankN);
+        if (keptBlankN > 0) t += tr("<br>手动保留空白页 %1 页（本来没有内容，会输出，带页码和对位标记）").arg(keptBlankN);
         if (manualKeptN > 0) t += tr("<br>手动恢复 %1 页（原本因只有拼接重叠内容被跳过，已改为输出）").arg(manualKeptN);
         if (s_.overview) t += tr("<br>含拼接效果图 1 页");
         t += tr("<br>PDF 共 <b>%1</b> 页").arg(meta_.size());
@@ -1306,7 +1312,7 @@ void MainWindow::rebuildThumbLists() {
     for (int i = 0; i < meta_.size(); ++i) {
         const PageMeta& m = meta_[i];
         QString cap = m.overview ? tr("拼接效果图") : tr("%1 · 第 %2 页").arg(m.label).arg(i + 1);
-        if (m.manual) cap += tr("（已设为空白）");
+        if (m.manual) cap += m.keptBlank ? tr("（已保留空白页）") : tr("（已设为空白）");
         else if (m.empty && !m.overview) cap += tr("（空白）");
         if (last_.calibCollision && s_.calibBox && m.label == "1-1") cap += tr(" ⚠校准框冲突");
         QIcon icon;

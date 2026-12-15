@@ -268,7 +268,7 @@ Plan buildPlan(const plt::Document& doc, const Params& p) {
                 // cleared); a page that's naturally auto-skippable gets forced kept, with whatever it naturally has (its
                 // margin strip, typically) - "empty" then means what it will actually show, not just its core frame.
                 if (!pg.empty) { pg.paths.clear(); pg.empty = true; }
-                else pg.empty = pg.paths.empty();
+                else { pg.empty = pg.paths.empty(); pg.keptBlank = true; }
                 pg.manual = true;
             }
             grid.push_back(std::move(pg));

@@ -212,7 +212,7 @@ void CanvasWidget::paintEvent(QPaintEvent*) {
             for (int c = 0; c < grid_.nx; ++c) {
                 const int key = r * 10000 + c;
                 const bool exists = grid_.allPresent || grid_.present.contains(key);
-                const bool show = exists && !grid_.blank.contains(key);
+                const bool show = exists && (!grid_.blank.contains(key) || grid_.kept.contains(key));
                 const QRectF cell(st + c * grid_.Wp, st + r * grid_.Hp, grid_.Wp, grid_.Hp);
                 p.setPen(dash);
                 p.setBrush(show ? QColor(255, 255, 255, 110) : QColor(200, 208, 207, 170));
@@ -295,12 +295,16 @@ void CanvasWidget::paintEvent(QPaintEvent*) {
                 const bool blank = exists && grid_.blank.contains(key);
                 const bool manual = exists && grid_.manual.contains(key);
                 const bool recoverable = !exists && grid_.recoverable.contains(key);
-                const bool show = exists && !blank;
+                const bool show = exists && (!blank || grid_.kept.contains(key));
                 const QRectF cell(toScreen(QPointF(st + c * grid_.Wp, st + r * grid_.Hp)), QSizeF(grid_.Wp * scale_, grid_.Hp * scale_));
                 if (cell.width() > 46 && cell.height() > 24) {
+                    const bool keptEmpty = exists && grid_.kept.contains(key);
                     p.setPen(show ? QColor("#334444") : QColor("#8A9796"));
                     p.drawText(cell.topLeft() + QPointF(6, 16), grid_.singlePage ? tr("单页") : QStringLiteral("%1-%2").arg(r + 1).arg(c + 1));
-                    if (!show) {
+                    if (keptEmpty) {
+                        p.setPen(QColor("#0B7A70"));
+                        p.drawText(cell, Qt::AlignCenter, tr("已保留·双击取消"));
+                    } else if (!show) {
                         p.setPen(QColor("#8A9796"));
                         p.drawText(cell, Qt::AlignCenter, tr("空白·双击恢复"));
                     }
